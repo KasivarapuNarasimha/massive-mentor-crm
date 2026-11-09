@@ -1,9 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
+import {
+  resolveTemplateVariablesForLead,
+  type ContactLeadFields,
+} from "@/lib/lead-template-resolver";
 
 // High-performance zero-dependency SVG Icons
 function IconFileText({ className = "w-4 h-4" }: { className?: string }) {
@@ -152,6 +156,22 @@ function IconX({ className = "w-4 h-4" }: { className?: string }) {
   );
 }
 
+function IconSearch({ className = "w-4 h-4" }: { className?: string }) {
+  return (
+    <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+    </svg>
+  );
+}
+
+function IconUser({ className = "w-4 h-4" }: { className?: string }) {
+  return (
+    <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+    </svg>
+  );
+}
+
 type TemplateVariable = {
   param: string;
   name: string;
@@ -190,8 +210,54 @@ export function WhatsAppTemplateCenter() {
   const [metaTemplates, setMetaTemplates] = useState<MetaTemplate[]>([]);
   const [selectedTemplateName, setSelectedTemplateName] = useState<string>("appointment_confirmation");
   const [variableValues, setVariableValues] = useState<Record<string, string>>({});
+  const [variableSource, setVariableSource] = useState<Record<string, string>>({});
+  const [variableIsSample, setVariableIsSample] = useState<Record<string, boolean>>({});
   const [categoryFilter, setCategoryFilter] = useState<"ALL" | "UTILITY" | "MARKETING">("ALL");
   const [statusFilter, setStatusFilter] = useState<"ALL" | "APPROVED" | "PENDING" | "REJECTED" | "DRAFT">("ALL");
+
+  // Lead Preview State (Optional Lead Selector)
+  const [selectedLead, setSelectedLead] = useState<ContactLeadFields | null>(null);
+  const [leadSearchQuery, setLeadSearchQuery] = useState("");
+  const [leadSearchResults, setLeadSearchResults] = useState<ContactLeadFields[]>([]);
+  const [isSearchingLeads, setIsSearchingLeads] = useState(false);
+  const [isLeadDropdownOpen, setIsLeadDropdownOpen] = useState(false);
+  const leadDropdownRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (leadDropdownRef.current && !leadDropdownRef.current.contains(e.target as Node)) {
+        setIsLeadDropdownOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutsideClick);
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
+  }, []);
+
+  const searchLeads = useCallback(
+    async (query: string) => {
+      if (!token) return;
+      setIsSearchingLeads(true);
+      try {
+        const params = new URLSearchParams();
+        params.set("type", "lead");
+        params.set("pageSize", "15");
+        params.set("sortBy", "updatedAt");
+        params.set("sortDir", "desc");
+        if (query.trim()) {
+          params.set("search", query.trim());
+        }
+        const res = await api.getCrmContacts(`?${params.toString()}`, token);
+        const data = (res.data || {}) as { contacts?: ContactLeadFields[] };
+        const list = Array.isArray(data.contacts) ? data.contacts : [];
+        setLeadSearchResults(list);
+      } catch (err) {
+        console.error("Lead search failed:", err);
+      } finally {
+        setIsSearchingLeads(false);
+      }
+    },
+    [token]
+  );
 
   // Submission Modal State
   const [isSubmitModalOpen, setIsSubmitModalOpen] = useState(false);
@@ -233,16 +299,91 @@ export function WhatsAppTemplateCenter() {
 
   const selectedTemplate = catalogTemplates.find((t) => t.name === selectedTemplateName) || catalogTemplates[0];
 
-  // Initialize variable values when selected template changes
+  // Initialize variable values when selected template or selected lead changes
   useEffect(() => {
     if (selectedTemplate) {
+      if (selectedLead) {
+        const resolved = resolveTemplateVariablesForLead(
+          selectedTemplate.name,
+          selectedTemplate.variables,
+          selectedLead
+        );
+        const values: Record<string, string> = {};
+        const sources: Record<string, string> = {};
+        const isSamples: Record<string, boolean> = {};
+        resolved.forEach((r) => {
+          values[r.param] = r.resolvedValue;
+          sources[r.param] = r.leadField;
+          isSamples[r.param] = false;
+        });
+        setVariableValues(values);
+        setVariableSource(sources);
+        setVariableIsSample(isSamples);
+      } else {
+        const initial: Record<string, string> = {};
+        const sources: Record<string, string> = {};
+        const isSamples: Record<string, boolean> = {};
+        selectedTemplate.variables.forEach((v) => {
+          initial[v.param] = v.sample;
+          sources[v.param] = "Catalog Sample";
+          isSamples[v.param] = true;
+        });
+        setVariableValues(initial);
+        setVariableSource(sources);
+        setVariableIsSample(isSamples);
+      }
+    }
+  }, [selectedTemplate, selectedLead]);
+
+  const handleSelectLead = (lead: ContactLeadFields) => {
+    setSelectedLead(lead);
+    setIsLeadDropdownOpen(false);
+    setLeadSearchQuery(lead.name || "");
+    if (selectedTemplate) {
+      const resolved = resolveTemplateVariablesForLead(
+        selectedTemplate.name,
+        selectedTemplate.variables,
+        lead
+      );
+      const values: Record<string, string> = {};
+      const sources: Record<string, string> = {};
+      const isSamples: Record<string, boolean> = {};
+      resolved.forEach((r) => {
+        values[r.param] = r.resolvedValue;
+        sources[r.param] = r.leadField;
+        isSamples[r.param] = false;
+      });
+      setVariableValues(values);
+      setVariableSource(sources);
+      setVariableIsSample(isSamples);
+    }
+    toast.success(`Preview updated with lead: ${lead.name || "Lead"}`);
+  };
+
+  const handleClearLead = () => {
+    setSelectedLead(null);
+    setLeadSearchQuery("");
+    if (selectedTemplate) {
       const initial: Record<string, string> = {};
+      const sources: Record<string, string> = {};
+      const isSamples: Record<string, boolean> = {};
       selectedTemplate.variables.forEach((v) => {
         initial[v.param] = v.sample;
+        sources[v.param] = "Catalog Sample";
+        isSamples[v.param] = true;
       });
       setVariableValues(initial);
+      setVariableSource(sources);
+      setVariableIsSample(isSamples);
     }
-  }, [selectedTemplate]);
+    toast.info("Reverted preview to catalog sample values");
+  };
+
+  const handleLeadSearchChange = (q: string) => {
+    setLeadSearchQuery(q);
+    setIsLeadDropdownOpen(true);
+    searchLeads(q);
+  };
 
   // Find corresponding Meta live template status
   const getMetaStatus = (name: string): { status: string; rejectedReason?: string } => {
@@ -278,15 +419,41 @@ export function WhatsAppTemplateCenter() {
 
   const handleVariableChange = (param: string, value: string) => {
     setVariableValues((prev) => ({ ...prev, [param]: value }));
+    setVariableSource((prev) => ({ ...prev, [param]: "Manual Override" }));
+    setVariableIsSample((prev) => ({ ...prev, [param]: false }));
   };
 
   const resetVariables = () => {
-    if (selectedTemplate) {
+    if (selectedLead && selectedTemplate) {
+      const resolved = resolveTemplateVariablesForLead(
+        selectedTemplate.name,
+        selectedTemplate.variables,
+        selectedLead
+      );
+      const values: Record<string, string> = {};
+      const sources: Record<string, string> = {};
+      const isSamples: Record<string, boolean> = {};
+      resolved.forEach((r) => {
+        values[r.param] = r.resolvedValue;
+        sources[r.param] = r.leadField;
+        isSamples[r.param] = false;
+      });
+      setVariableValues(values);
+      setVariableSource(sources);
+      setVariableIsSample(isSamples);
+      toast.info(`Reset variable preview to lead "${selectedLead.name || "Lead"}" values`);
+    } else if (selectedTemplate) {
       const initial: Record<string, string> = {};
+      const sources: Record<string, string> = {};
+      const isSamples: Record<string, boolean> = {};
       selectedTemplate.variables.forEach((v) => {
         initial[v.param] = v.sample;
+        sources[v.param] = "Catalog Sample";
+        isSamples[v.param] = true;
       });
       setVariableValues(initial);
+      setVariableSource(sources);
+      setVariableIsSample(isSamples);
       toast.info("Reset variable preview to sample values");
     }
   };
@@ -584,10 +751,139 @@ export function WhatsAppTemplateCenter() {
                 </div>
               )}
 
+              {/* Requirement 1: Preview Mode Banner */}
+              {!selectedLead ? (
+                <div className="p-3 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-800/60 flex items-center justify-between gap-3 text-xs text-amber-900 dark:text-amber-200">
+                  <div className="flex items-center gap-2.5">
+                    <IconAlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                    <div>
+                      <p className="font-semibold text-slate-900 dark:text-white">
+                        Previewing with Sample Data – No Lead Selected
+                      </p>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                        Template variables are populated with standard preview samples. Select a lead to test preview with real CRM data.
+                      </p>
+                    </div>
+                  </div>
+                  <span className="px-2 py-0.5 rounded text-[10px] font-bold tracking-wider bg-amber-200 dark:bg-amber-900 text-amber-800 dark:text-amber-200 uppercase shrink-0">
+                    PREVIEW SAMPLE
+                  </span>
+                </div>
+              ) : (
+                <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 border-b border-emerald-200 dark:border-emerald-800/60 flex items-center justify-between gap-3 text-xs text-emerald-900 dark:text-emerald-200">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <IconCheckCircle className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="font-semibold text-slate-900 dark:text-white truncate">
+                        Previewing with Lead: {selectedLead.name || "Unnamed Contact"}
+                      </p>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-400 truncate">
+                        {selectedLead.company ? `${selectedLead.company} · ` : ""}{selectedLead.phone || selectedLead.email || "CRM Record"} · Variables resolved from lead fields
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="px-2 py-0.5 rounded text-[10px] font-bold tracking-wider bg-emerald-200 dark:bg-emerald-900 text-emerald-800 dark:text-emerald-200 uppercase">
+                      LEAD DATA ACTIVE
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleClearLead}
+                      className="text-[11px] font-medium text-emerald-800 dark:text-emerald-300 hover:underline bg-emerald-100 dark:bg-emerald-900/60 px-2 py-0.5 rounded"
+                    >
+                      Reset to Sample
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Simulator & Variable Inputs */}
               <div className="flex-1 overflow-y-auto p-4 grid grid-cols-1 md:grid-cols-12 gap-6">
                 {/* Variable inputs tester (5 cols) */}
                 <div className="md:col-span-5 space-y-3.5">
+                  {/* Lead Selector Card */}
+                  <div className="p-3 bg-slate-50 dark:bg-slate-950/50 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5 uppercase tracking-wider">
+                        <IconUser className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                        Preview with Lead (Optional)
+                      </label>
+                      {selectedLead && (
+                        <button
+                          type="button"
+                          onClick={handleClearLead}
+                          className="text-[11px] text-indigo-600 dark:text-indigo-400 hover:underline"
+                        >
+                          Clear Lead
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="relative" ref={leadDropdownRef}>
+                      <div className="relative">
+                        <IconSearch className="w-4 h-4 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={leadSearchQuery}
+                          onChange={(e) => handleLeadSearchChange(e.target.value)}
+                          onFocus={() => {
+                            setIsLeadDropdownOpen(true);
+                            if (leadSearchResults.length === 0) searchLeads("");
+                          }}
+                          placeholder={selectedLead ? `${selectedLead.name || "Lead"} (Selected)` : "Search lead by name, phone, email..."}
+                          className="w-full text-xs pl-8 pr-8 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                        />
+                        {selectedLead && (
+                          <button
+                            type="button"
+                            onClick={handleClearLead}
+                            className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                            title="Clear selected lead"
+                          >
+                            <IconX className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+
+                      {isLeadDropdownOpen && (
+                        <div className="absolute top-full left-0 right-0 mt-1 z-30 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl max-h-56 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+                          {isSearchingLeads ? (
+                            <div className="p-3 text-center text-xs text-slate-400">Searching CRM leads...</div>
+                          ) : leadSearchResults.length === 0 ? (
+                            <div className="p-3 text-center text-xs text-slate-400">
+                              No leads found {leadSearchQuery ? `matching "${leadSearchQuery}"` : "in CRM"}
+                            </div>
+                          ) : (
+                            leadSearchResults.map((l) => (
+                              <button
+                                key={l.id || l.phone || l.name}
+                                type="button"
+                                onClick={() => handleSelectLead(l)}
+                                className={`w-full text-left p-2.5 text-xs hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-between gap-2 transition ${
+                                  selectedLead?.id === l.id ? "bg-indigo-50/60 dark:bg-indigo-950/30" : ""
+                                }`}
+                              >
+                                <div className="min-w-0">
+                                  <p className="font-semibold text-slate-900 dark:text-white truncate">
+                                    {l.name || "Unnamed Contact"}
+                                  </p>
+                                  <p className="text-[11px] text-slate-500 truncate">
+                                    {l.company ? `${l.company} · ` : ""}{l.phone || l.email || "No contact info"}
+                                  </p>
+                                </div>
+                                {l.status && (
+                                  <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 shrink-0">
+                                    {l.status}
+                                  </span>
+                                )}
+                              </button>
+                            ))
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
                   <div className="flex items-center justify-between">
                     <h4 className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
                       Variable Values
@@ -596,7 +892,7 @@ export function WhatsAppTemplateCenter() {
                       onClick={resetVariables}
                       className="text-[11px] text-indigo-600 dark:text-indigo-400 hover:underline"
                     >
-                      Reset Samples
+                      {selectedLead ? "Reset to Lead" : "Reset Samples"}
                     </button>
                   </div>
 
@@ -604,23 +900,45 @@ export function WhatsAppTemplateCenter() {
                     <p className="text-xs text-slate-400 italic">No variables in this template.</p>
                   ) : (
                     <div className="space-y-2.5">
-                      {selectedTemplate.variables.map((v) => (
-                        <div key={v.param}>
-                          <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
-                            <span className="font-mono text-indigo-600 dark:text-indigo-400 font-bold mr-1">
-                              {v.param}
-                            </span>
-                            {v.name}
-                          </label>
-                          <input
-                            type="text"
-                            value={variableValues[v.param] || ""}
-                            onChange={(e) => handleVariableChange(v.param, e.target.value)}
-                            className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                            placeholder={v.sample}
-                          />
-                        </div>
-                      ))}
+                      {selectedTemplate.variables.map((v) => {
+                        const isSample = !selectedLead || variableIsSample[v.param];
+                        const source = variableSource[v.param];
+                        return (
+                          <div key={v.param} className="space-y-1">
+                            <div className="flex items-center justify-between">
+                              <label className="text-[11px] font-medium text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                                <span className="font-mono text-indigo-600 dark:text-indigo-400 font-bold">
+                                  {v.param}
+                                </span>
+                                <span>{v.name}</span>
+                              </label>
+                              {isSample ? (
+                                <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300 border border-amber-200 dark:border-amber-800 uppercase tracking-wider">
+                                  PREVIEW SAMPLE
+                                </span>
+                              ) : (
+                                <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 uppercase tracking-wider">
+                                  LEAD FIELD
+                                </span>
+                              )}
+                            </div>
+                            <input
+                              type="text"
+                              value={variableValues[v.param] || ""}
+                              onChange={(e) => handleVariableChange(v.param, e.target.value)}
+                              className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-indigo-500 font-medium"
+                              placeholder={v.sample}
+                            />
+                            <div className="flex items-center justify-between text-[10px] text-slate-400">
+                              <span className="truncate">
+                                {selectedLead && source
+                                  ? `Source: ${source}`
+                                  : `Catalog Sample: "${v.sample}"`}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
 
@@ -670,6 +988,21 @@ export function WhatsAppTemplateCenter() {
 
                     {/* Chat Canvas */}
                     <div className="p-3 flex-1 flex flex-col justify-end min-h-[320px] bg-[radial-gradient(#cfd8dc_1px,transparent_1px)] dark:bg-[radial-gradient(#334155_1px,transparent_1px)] [background-size:14px_14px]">
+                      {/* Preview Pill on Chat Canvas */}
+                      <div className="mb-2 flex justify-center">
+                        {!selectedLead ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-100/95 dark:bg-amber-950/95 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 shadow-xs">
+                            <IconAlertCircle className="w-3 h-3 text-amber-600 dark:text-amber-400" />
+                            PREVIEW SAMPLE · NO LEAD SELECTED
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-emerald-100/95 dark:bg-emerald-950/95 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 shadow-xs">
+                            <IconCheckCircle className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                            LEAD PREVIEW · {selectedLead.name || "Lead"}
+                          </span>
+                        )}
+                      </div>
+
                       {/* WhatsApp Outbound Message Bubble */}
                       <div className="bg-white dark:bg-slate-900 rounded-lg rounded-tr-none shadow p-3 max-w-[92%] ml-auto text-slate-900 dark:text-white space-y-2 text-xs border border-slate-100 dark:border-slate-800">
                         {/* Header Component */}
