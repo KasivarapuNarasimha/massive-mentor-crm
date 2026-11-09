@@ -2,6 +2,10 @@ import type { Response } from "express";
 import type { AuthenticatedRequest } from "../middleware/auth.js";
 import * as inbox from "../services/whatsapp-inbox.service.js";
 import { messageToHttpStatus as errStatus } from "../utils/http-status.js";
+import { prisma } from "../lib/prisma.js";
+import { getUserBusinessId } from "../services/field-engine.service.js";
+import { isCustomerWindowOpen } from "../services/whatsapp.service.js";
+import { normalizeWaPhone } from "../services/whatsapp-inbox.service.js";
 
 export async function listConversations(req: AuthenticatedRequest, res: Response) {
   try {
@@ -546,3 +550,221 @@ export async function submitTemplate(req: AuthenticatedRequest, res: Response) {
     res.status(errStatus(message)).json({ success: false, error: message });
   }
 }
+
+export async function previewLeadTemplate(req: AuthenticatedRequest, res: Response) {
+  try {
+    if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
+    const contactId = String(req.params.contactId || "");
+    const templateName = req.query.templateName ? String(req.query.templateName) : "lead_enquiry_ack";
+
+    const businessId = await getUserBusinessId(req.user.id);
+    if (!businessId) {
+      return res.status(400).json({ success: false, error: "Workspace required for WhatsApp" });
+    }
+
+    const contact = await prisma.contact.findFirst({
+      where: { id: contactId, businessId, deletedAt: null },
+      include: {
+        business: { select: { id: true, name: true } },
+      },
+    });
+    if (!contact) {
+      return res.status(404).json({ success: false, error: "Lead/Contact not found" });
+    }
+
+    let assignedAdvisorName = "";
+    if (contact.assignedTo) {
+      const assigned = await prisma.user.findUnique({
+        where: { id: contact.assignedTo },
+        select: { name: true, email: true },
+      });
+      assignedAdvisorName = assigned?.name || assigned?.email || "";
+    }
+    if (!assignedAdvisorName) {
+      const currentUser = await prisma.user.findUnique({
+        where: { id: req.user.id },
+        select: { name: true, email: true },
+      });
+      assignedAdvisorName = currentUser?.name || "Massive Mentor Advisor";
+    }
+
+    // Query live Meta templates
+    const { listTemplatesFromMeta, STANDARD_TEMPLATES } = await import("../services/whatsapp-template.service.js");
+    let metaTemplates: Array<{ name: string; status: string }> = [];
+    try {
+      const metaRes = await listTemplatesFromMeta(req.user.id);
+      metaTemplates = metaRes.metaTemplates || [];
+    } catch {
+      // Best effort fallback
+    }
+
+    const { renderLeadTemplatePreview } = await import("../services/lead-template-resolver.service.js");
+
+    const phone = normalizeWaPhone(contact.whatsapp || contact.phone || "");
+
+    const conv = await prisma.whatsAppConversation.findFirst({
+      where: { businessId, phone },
+      select: { id: true, lastInboundAt: true },
+    });
+    const isWindowOpen = isCustomerWindowOpen(conv?.lastInboundAt);
+
+    const enrichedCatalog = STANDARD_TEMPLATES.map((t) => {
+      const live = metaTemplates.find((m) => m.name.toLowerCase() === t.name.toLowerCase());
+      const status = live ? live.status.toUpperCase() : "DRAFT";
+      return {
+        ...t,
+        metaStatus: status,
+        isApproved: status === "APPROVED",
+      };
+    });
+
+    const currentLive = metaTemplates.find((m) => m.name.toLowerCase() === templateName.toLowerCase());
+    const currentStatus = currentLive ? currentLive.status.toUpperCase() : "DRAFT";
+
+    const resolved = renderLeadTemplatePreview(templateName, {
+      ...contact,
+      value: contact.value != null ? String(contact.value) : null,
+      assignedToName: assignedAdvisorName,
+    }, {
+      advisorName: assignedAdvisorName,
+      metaStatus: currentStatus,
+    });
+
+    res.json({
+      success: true,
+      data: {
+        contact: {
+          id: contact.id,
+          name: contact.name,
+          phone: contact.phone,
+          whatsapp: contact.whatsapp,
+          company: contact.company,
+          email: contact.email,
+          status: contact.status,
+          assignedAdvisor: assignedAdvisorName,
+          normalizedPhone: phone,
+        },
+        isWindowOpen,
+        lastInboundAt: conv?.lastInboundAt ? conv.lastInboundAt.toISOString() : null,
+        availableTemplates: enrichedCatalog,
+        resolvedTemplate: resolved,
+      },
+    });
+  } catch (e: unknown) {
+    const message = e instanceof Error ? e.message : "Failed to generate lead template preview";
+    res.status(errStatus(message)).json({ success: false, error: message });
+  }
+}
+
+export async function sendLeadTemplate(req: AuthenticatedRequest, res: Response) {
+  try {
+    if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
+    const { contactId, templateName, templateLanguage, variables, confirmed, templateHeader } = req.body || {};
+
+    if (!confirmed) {
+      return res.status(400).json({
+        success: false,
+        error: "Explicit confirmation required. Please confirm sending this template.",
+      });
+    }
+
+    if (!contactId || !templateName) {
+      return res.status(400).json({ success: false, error: "contactId and templateName are required" });
+    }
+
+    const businessId = await getUserBusinessId(req.user.id);
+    if (!businessId) {
+      return res.status(400).json({ success: false, error: "Workspace required for WhatsApp" });
+    }
+
+    const contact = await prisma.contact.findFirst({
+      where: { id: String(contactId), businessId, deletedAt: null },
+    });
+    if (!contact) {
+      return res.status(404).json({ success: false, error: "Lead/Contact not found" });
+    }
+
+    const phone = normalizeWaPhone(contact.whatsapp || contact.phone || "");
+    if (phone.length < 10) {
+      return res.status(400).json({ success: false, error: "Lead does not have a valid WhatsApp phone number (minimum 10 digits)" });
+    }
+
+    // STRICT META APPROVAL ENFORCEMENT
+    const { listTemplatesFromMeta } = await import("../services/whatsapp-template.service.js");
+    const metaRes = await listTemplatesFromMeta(req.user.id);
+    const metaTemplates = metaRes.metaTemplates || [];
+    const liveTemplate = metaTemplates.find((m) => m.name.toLowerCase() === String(templateName).toLowerCase());
+
+    const isApproved = liveTemplate && liveTemplate.status?.toUpperCase() === "APPROVED";
+    if (!isApproved) {
+      const currentStatus = liveTemplate ? liveTemplate.status.toUpperCase() : "DRAFT";
+      return res.status(400).json({
+        success: false,
+        error: `Template "${templateName}" is not approved by Meta (current status: ${currentStatus}). Only Meta-approved templates can be sent to leads.`,
+        currentStatus,
+      });
+    }
+
+    // Resolve template variables
+    const { resolveTemplateVariablesForLead } = await import("../services/lead-template-resolver.service.js");
+    const resolvedVars = resolveTemplateVariablesForLead(String(templateName), {
+      ...contact,
+      value: contact.value != null ? String(contact.value) : null,
+    }, {
+      customValues: variables || {},
+    });
+    const templateParams = resolvedVars.map((v) => v.resolvedValue);
+
+    // 1) Link / Open Conversation (guarantees deduplication and lead association)
+    const { openConversationForContact } = await import("../services/whatsapp-inbox.service.js");
+    const { conversationId } = await openConversationForContact(req.user.id, contact.id);
+
+    // 2) Dispatch via sendWhatsAppCloudMessage
+    const { sendWhatsAppCloudMessage } = await import("../services/whatsapp.service.js");
+    const record = await sendWhatsAppCloudMessage({
+      userId: req.user.id,
+      to: phone,
+      contactId: contact.id,
+      templateName: String(templateName),
+      templateLanguage: templateLanguage || "en_US",
+      templateParams,
+      templateHeader,
+    });
+
+    // 3) Log activity in Lead Timeline
+    const { logActivity } = await import("../services/activity.service.js");
+    await logActivity({
+      userId: req.user.id,
+      businessId,
+      entityType: "contact",
+      entityId: contact.id,
+      action: "whatsapp_template_sent",
+      details: {
+        templateName: String(templateName),
+        language: templateLanguage || "en_US",
+        to: phone,
+        waMessageId: record.waMessageId,
+        messageId: record.id,
+        status: record.status,
+        variables: resolvedVars.map((v) => ({ param: v.param, value: v.resolvedValue })),
+      },
+    });
+
+    res.json({
+      success: true,
+      data: {
+        messageId: record.id,
+        waMessageId: record.waMessageId,
+        conversationId,
+        status: record.status,
+        to: phone,
+        templateName,
+      },
+    });
+  } catch (e: unknown) {
+    const message = e instanceof Error ? e.message : "Failed to send WhatsApp template";
+    res.status(errStatus(message)).json({ success: false, error: message });
+  }
+}
+
+

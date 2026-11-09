@@ -1,0 +1,635 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { api } from "@/lib/api";
+import { toast } from "sonner";
+import { resolveTemplateVariablesForLead, type ResolvedVariable } from "@/lib/lead-template-resolver";
+
+// Zero-dependency SVG Icons
+function IconFileText({ className = "w-4 h-4" }: { className?: string }) {
+  return (
+    <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={1.75}
+        d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
+      />
+    </svg>
+  );
+}
+
+function IconCheckCircle({ className = "w-4 h-4" }: { className?: string }) {
+  return (
+    <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={2}
+        d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
+      />
+    </svg>
+  );
+}
+
+function IconClock({ className = "w-4 h-4" }: { className?: string }) {
+  return (
+    <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={2}
+        d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"
+      />
+    </svg>
+  );
+}
+
+function IconAlertCircle({ className = "w-4 h-4" }: { className?: string }) {
+  return (
+    <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={2}
+        d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
+      />
+    </svg>
+  );
+}
+
+function IconSend({ className = "w-4 h-4" }: { className?: string }) {
+  return (
+    <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={2}
+        d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"
+      />
+    </svg>
+  );
+}
+
+function IconShieldCheck({ className = "w-4 h-4" }: { className?: string }) {
+  return (
+    <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={2}
+        d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"
+      />
+    </svg>
+  );
+}
+
+function IconX({ className = "w-4 h-4" }: { className?: string }) {
+  return (
+    <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+    </svg>
+  );
+}
+
+function IconRefresh({ className = "w-4 h-4" }: { className?: string }) {
+  return (
+    <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={2}
+        d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
+      />
+    </svg>
+  );
+}
+
+export type LeadContactProps = {
+  id: string;
+  name: string;
+  phone?: string | null;
+  whatsapp?: string | null;
+  company?: string | null;
+  email?: string | null;
+  status?: string | null;
+  value?: number | string | null;
+  assignedTo?: string | null;
+  assignedToName?: string | null;
+  nextFollowUp?: string | Date | null;
+  customFields?: Record<string, unknown> | null;
+};
+
+type Props = {
+  open: boolean;
+  onClose: () => void;
+  token: string;
+  contact: LeadContactProps;
+  onSent?: (data: { conversationId: string; messageId: string }) => void;
+};
+
+type CatalogItem = {
+  name: string;
+  category: "UTILITY" | "MARKETING";
+  language: string;
+  headerType: "NONE" | "TEXT" | "DOCUMENT" | "IMAGE";
+  headerText?: string;
+  bodyText: string;
+  footerText?: string;
+  buttons?: Array<{ type: string; text: string; url?: string }>;
+  variables: Array<{ param: string; name: string; sample: string }>;
+  description: string;
+  metaStatus: string;
+  isApproved: boolean;
+};
+
+export function SendWhatsAppTemplateModal({
+  open,
+  onClose,
+  token,
+  contact,
+  onSent,
+}: Props) {
+  const [loading, setLoading] = useState(true);
+  const [availableTemplates, setAvailableTemplates] = useState<CatalogItem[]>([]);
+  const [selectedTemplateName, setSelectedTemplateName] = useState<string>("lead_enquiry_ack");
+  const [variableValues, setVariableValues] = useState<Record<string, string>>({});
+  const [isWindowOpen, setIsWindowOpen] = useState(false);
+  const [lastInboundAt, setLastInboundAt] = useState<string | null>(null);
+  const [confirmed, setConfirmed] = useState(false);
+  const [sending, setSending] = useState(false);
+
+  // Load template catalog and lead variable preview from server
+  const loadPreview = useCallback(
+    async (templateName?: string) => {
+      if (!token || !contact.id) return;
+      setLoading(true);
+      try {
+        const res = await api.waGetLeadTemplatePreview(contact.id, templateName, token);
+        if (res.success && res.data) {
+          setAvailableTemplates(res.data.availableTemplates || []);
+          setIsWindowOpen(res.data.isWindowOpen);
+          setLastInboundAt(res.data.lastInboundAt);
+
+          const tmpl = res.data.resolvedTemplate;
+          if (tmpl?.template) {
+            setSelectedTemplateName(tmpl.template.name);
+            const initialVars: Record<string, string> = {};
+            tmpl.variables.forEach((v) => {
+              initialVars[v.param] = v.resolvedValue;
+            });
+            setVariableValues(initialVars);
+          }
+        } else {
+          toast.error(res.error || "Failed to load template data for lead");
+        }
+      } catch (err) {
+        console.error("Preview load error:", err);
+        toast.error("Could not load WhatsApp template details");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [contact.id, token]
+  );
+
+  useEffect(() => {
+    if (open) {
+      setConfirmed(false);
+      loadPreview("lead_enquiry_ack");
+    }
+  }, [open, loadPreview]);
+
+  // Selected template definition
+  const selectedTemplate = useMemo(() => {
+    return (
+      availableTemplates.find((t) => t.name === selectedTemplateName) ||
+      availableTemplates[0] ||
+      null
+    );
+  }, [availableTemplates, selectedTemplateName]);
+
+  // Handle template selection change
+  const handleTemplateChange = (name: string) => {
+    setSelectedTemplateName(name);
+    setConfirmed(false);
+    const tmpl = availableTemplates.find((t) => t.name === name);
+    if (tmpl) {
+      // Re-resolve variables for this specific template using client resolver
+      const resolved = resolveTemplateVariablesForLead(name, tmpl.variables, contact);
+      const initial: Record<string, string> = {};
+      resolved.forEach((v) => {
+        initial[v.param] = v.resolvedValue;
+      });
+      setVariableValues(initial);
+    }
+  };
+
+  // Reset variables back to lead defaults
+  const handleResetVariables = () => {
+    if (selectedTemplate) {
+      const resolved = resolveTemplateVariablesForLead(
+        selectedTemplate.name,
+        selectedTemplate.variables,
+        contact
+      );
+      const initial: Record<string, string> = {};
+      resolved.forEach((v) => {
+        initial[v.param] = v.resolvedValue;
+      });
+      setVariableValues(initial);
+      toast.info("Reset variables to Lead CRM fields");
+    }
+  };
+
+  // Live rendered body text
+  const renderedBody = useMemo(() => {
+    if (!selectedTemplate) return "";
+    let text = selectedTemplate.bodyText;
+    selectedTemplate.variables.forEach((v) => {
+      const val = variableValues[v.param] !== undefined ? variableValues[v.param] : v.sample;
+      text = text.replace(new RegExp(v.param.replace(/[{()}]/g, "\\$&"), "g"), val || v.sample);
+    });
+    return text;
+  }, [selectedTemplate, variableValues]);
+
+  // Validation
+  const cleanPhone = (contact.phone || contact.whatsapp || "").replace(/\D/g, "");
+  const isPhoneValid = cleanPhone.length >= 10;
+  const isTemplateApproved = selectedTemplate?.isApproved === true;
+  const areAllVariablesFilled = selectedTemplate
+    ? selectedTemplate.variables.every((v) => (variableValues[v.param] || "").trim().length > 0)
+    : false;
+
+  const canSend = isPhoneValid && isTemplateApproved && confirmed && areAllVariablesFilled && !sending;
+
+  // Send action
+  const handleSend = async () => {
+    if (!canSend || !selectedTemplate) {
+      if (!isTemplateApproved) {
+        toast.error(`Cannot send: Template "${selectedTemplate?.name}" is not approved by Meta yet.`);
+        return;
+      }
+      if (!confirmed) {
+        toast.error("Please confirm sending by checking the confirmation box.");
+        return;
+      }
+      return;
+    }
+
+    setSending(true);
+    try {
+      const res = await api.waSendLeadTemplate(
+        {
+          contactId: contact.id,
+          templateName: selectedTemplate.name,
+          templateLanguage: selectedTemplate.language || "en_US",
+          variables: variableValues,
+          confirmed: true,
+        },
+        token
+      );
+
+      if (res.success && res.data) {
+        toast.success(
+          `Template "${selectedTemplate.name}" dispatched to ${contact.name}! (Message ID: ${res.data.waMessageId || res.data.messageId})`
+        );
+        onSent?.(res.data);
+        onClose();
+      } else {
+        toast.error(res.error || "Failed to send WhatsApp template");
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Error sending WhatsApp template");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  if (!open) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+        {/* Header */}
+        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 bg-slate-50/50 dark:bg-slate-950/30">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                Send WhatsApp Template
+              </h2>
+              <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                +91 91829 20047
+              </span>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+              Recipient: <strong className="text-slate-800 dark:text-slate-200">{contact.name}</strong>{" "}
+              {contact.phone ? `(${contact.phone})` : ""} {contact.company ? `· ${contact.company}` : ""}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+          >
+            <IconX className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Modal Body */}
+        <div className="flex-1 overflow-y-auto p-5 space-y-5">
+          {/* 24-Hour Window & Meta Approval Status Alert */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/40 flex items-center gap-2.5">
+              <div
+                className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                  isWindowOpen
+                    ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300"
+                    : "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300"
+                }`}
+              >
+                <IconClock className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <p className="font-semibold text-slate-900 dark:text-white">
+                  {isWindowOpen ? "24-Hour Session Active" : "Outside 24-Hour Window"}
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  {isWindowOpen
+                    ? `Session open since ${new Date(lastInboundAt!).toLocaleTimeString()}`
+                    : "Meta requires an approved template to initiate contact."}
+                </p>
+              </div>
+            </div>
+
+            <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/40 flex items-center gap-2.5">
+              <div
+                className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                  isTemplateApproved
+                    ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300"
+                    : "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300"
+                }`}
+              >
+                {isTemplateApproved ? <IconCheckCircle className="w-4 h-4" /> : <IconAlertCircle className="w-4 h-4" />}
+              </div>
+              <div className="min-w-0">
+                <p className="font-semibold text-slate-900 dark:text-white">
+                  Meta Status:{" "}
+                  <span
+                    className={
+                      isTemplateApproved
+                        ? "text-emerald-600 dark:text-emerald-400 font-bold"
+                        : "text-amber-600 dark:text-amber-400 font-bold"
+                    }
+                  >
+                    {selectedTemplate?.metaStatus || "DRAFT"}
+                  </span>
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  {isTemplateApproved
+                    ? "Verified & Approved on Meta Cloud API"
+                    : "Not approved by Meta. Sending is blocked."}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Warning Banner when current WABA has 0 approved templates */}
+          {!isTemplateApproved && (
+            <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 flex items-start gap-2.5">
+              <IconAlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 mt-0.5 shrink-0" />
+              <div className="text-xs text-amber-800 dark:text-amber-200">
+                <p className="font-semibold">Meta Approval Required Before Sending</p>
+                <p className="mt-0.5 leading-relaxed">
+                  Meta Cloud API requires templates to be reviewed and approved by Meta before they can be sent to recipients.
+                  You can inspect the <strong>lead field resolution</strong> and <strong>WhatsApp bubble preview</strong> below.
+                  To submit templates to Meta for approval, visit the{" "}
+                  <span className="font-semibold underline">Templates & Approvals</span> tab in WhatsApp Dashboard.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* Main 2-Column Grid */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            {/* Left Column: Template Picker & Variable Form (6 cols) */}
+            <div className="lg:col-span-6 space-y-4">
+              {/* Template Picker */}
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-1.5">
+                  Select WhatsApp Template
+                </label>
+                <select
+                  value={selectedTemplateName}
+                  onChange={(e) => handleTemplateChange(e.target.value)}
+                  disabled={loading}
+                  className="w-full text-xs px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                >
+                  {availableTemplates.map((t) => (
+                    <option key={t.name} value={t.name}>
+                      {t.name} ({t.category} · {t.metaStatus})
+                    </option>
+                  ))}
+                </select>
+                {selectedTemplate && (
+                  <p className="text-[11px] text-slate-500 mt-1">{selectedTemplate.description}</p>
+                )}
+              </div>
+
+              {/* Dynamic Variable Resolver Fields */}
+              <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-800">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
+                      Dynamic Variable Mapping
+                    </h3>
+                    <p className="text-[11px] text-slate-400">
+                      Auto-resolved from Lead fields with template-specific mapping.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleResetVariables}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-600 dark:text-emerald-400 hover:underline"
+                    title="Restore auto-mapped lead values"
+                  >
+                    <IconRefresh className="w-3 h-3" />
+                    <span>Reset</span>
+                  </button>
+                </div>
+
+                {loading ? (
+                  <div className="p-4 text-center text-xs text-slate-400">Loading lead variables...</div>
+                ) : !selectedTemplate || selectedTemplate.variables.length === 0 ? (
+                  <p className="text-xs text-slate-400 italic">No variables in this template.</p>
+                ) : (
+                  <div className="space-y-2.5 max-h-[260px] overflow-y-auto pr-1">
+                    {selectedTemplate.variables.map((v) => (
+                      <div
+                        key={v.param}
+                        className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/20"
+                      >
+                        <div className="flex items-center justify-between text-[11px] mb-1">
+                          <span className="font-semibold text-slate-700 dark:text-slate-300">
+                            <span className="font-mono text-emerald-600 dark:text-emerald-400 font-bold mr-1">
+                              {v.param}
+                            </span>
+                            {v.name}
+                          </span>
+                          <span className="text-[10px] text-slate-400">
+                            {v.param === "{{1}}"
+                              ? "contact.name"
+                              : v.param === "{{2}}"
+                              ? "product / interest"
+                              : "lead follow-up"}
+                          </span>
+                        </div>
+                        <input
+                          type="text"
+                          value={variableValues[v.param] || ""}
+                          onChange={(e) =>
+                            setVariableValues((prev) => ({ ...prev, [v.param]: e.target.value }))
+                          }
+                          className="w-full text-xs px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                          placeholder={v.sample}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Right Column: WhatsApp Simulator Preview (6 cols) */}
+            <div className="lg:col-span-6 flex flex-col items-center">
+              <label className="block w-full text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-1.5 text-left">
+                WhatsApp Message Preview
+              </label>
+
+              {/* Chat Canvas Device Container */}
+              <div className="w-full max-w-sm rounded-2xl border-4 border-slate-800 bg-[#E5DDD5] dark:bg-slate-950 shadow-lg overflow-hidden flex flex-col">
+                {/* Simulator Header */}
+                <div className="bg-[#075E54] text-white px-3 py-2 flex items-center justify-between text-xs">
+                  <div className="flex items-center gap-2">
+                    <div className="w-6 h-6 rounded-full bg-emerald-700 flex items-center justify-center font-bold text-[10px]">
+                      MM
+                    </div>
+                    <div>
+                      <p className="font-semibold text-[11px] leading-tight">Massive Mentor CRM</p>
+                      <p className="text-[9px] text-emerald-200 leading-tight">+91 91829 20047</p>
+                    </div>
+                  </div>
+                  <IconShieldCheck className="w-4 h-4 text-emerald-300" />
+                </div>
+
+                {/* Chat Canvas */}
+                <div className="p-3 flex-1 flex flex-col justify-end min-h-[280px] bg-[radial-gradient(#cfd8dc_1px,transparent_1px)] dark:bg-[radial-gradient(#334155_1px,transparent_1px)] [background-size:14px_14px]">
+                  {/* WhatsApp Message Bubble */}
+                  <div className="bg-white dark:bg-slate-900 rounded-lg rounded-tr-none shadow p-3 max-w-[92%] ml-auto text-slate-900 dark:text-white space-y-2 text-xs border border-slate-100 dark:border-slate-800">
+                    {/* Header Component */}
+                    {selectedTemplate?.headerType === "TEXT" && selectedTemplate.headerText && (
+                      <div className="font-bold text-xs text-slate-900 dark:text-white pb-1 border-b border-slate-100 dark:border-slate-800">
+                        {selectedTemplate.headerText}
+                      </div>
+                    )}
+
+                    {selectedTemplate?.headerType === "DOCUMENT" && (
+                      <div className="rounded-md bg-slate-50 dark:bg-slate-800/80 p-2 flex items-center gap-2 border border-slate-200 dark:border-slate-700">
+                        <div className="w-7 h-7 rounded bg-rose-100 dark:bg-rose-950/60 text-rose-600 flex items-center justify-center shrink-0">
+                          <IconFileText className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="font-semibold text-[11px] truncate">
+                            {variableValues["{{2}}"] || "Document.pdf"}
+                          </p>
+                          <p className="text-[9px] text-slate-400">PDF Document Attachment</p>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Body Component */}
+                    <div className="whitespace-pre-wrap leading-relaxed text-[11.5px] text-slate-800 dark:text-slate-200">
+                      {renderedBody}
+                    </div>
+
+                    {/* Footer Component */}
+                    {selectedTemplate?.footerText && (
+                      <p className="text-[10px] text-slate-400 pt-1">{selectedTemplate.footerText}</p>
+                    )}
+
+                    {/* Interactive Action Buttons */}
+                    {selectedTemplate?.buttons && selectedTemplate.buttons.length > 0 && (
+                      <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-1">
+                        {selectedTemplate.buttons.map((b, i) => (
+                          <div
+                            key={i}
+                            className="w-full text-center py-1.5 px-2 rounded bg-slate-50 dark:bg-slate-800 text-[#00A884] dark:text-emerald-400 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-700 transition"
+                          >
+                            {b.text}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Footer & Confirmation Controls */}
+        <div className="px-5 py-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <label className="flex items-start gap-2.5 cursor-pointer max-w-lg">
+            <input
+              type="checkbox"
+              checked={confirmed}
+              onChange={(e) => setConfirmed(e.target.checked)}
+              disabled={!isTemplateApproved}
+              className="mt-0.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 disabled:opacity-50"
+            />
+            <span className="text-xs text-slate-600 dark:text-slate-400">
+              I explicitly confirm dispatching this approved template to{" "}
+              <strong className="text-slate-800 dark:text-slate-200">{contact.name}</strong> at{" "}
+              <strong className="font-mono text-slate-800 dark:text-slate-200">+{cleanPhone}</strong>.
+            </span>
+          </label>
+
+          <div className="flex items-center justify-end gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={sending}
+              className="px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-xl border border-slate-200 dark:border-slate-700 transition"
+            >
+              Cancel
+            </button>
+
+            <button
+              type="button"
+              onClick={handleSend}
+              disabled={!canSend}
+              className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl text-white shadow-sm transition ${
+                canSend
+                  ? "bg-emerald-600 hover:bg-emerald-700 active:scale-95 cursor-pointer"
+                  : "bg-slate-400 dark:bg-slate-700 cursor-not-allowed opacity-60"
+              }`}
+              title={
+                !isTemplateApproved
+                  ? "Template must be APPROVED by Meta before sending"
+                  : !confirmed
+                  ? "Please check the confirmation box"
+                  : !areAllVariablesFilled
+                  ? "All variables must be filled"
+                  : "Send template via Meta Cloud API"
+              }
+            >
+              <IconSend className={`w-3.5 h-3.5 ${sending ? "animate-pulse" : ""}`} />
+              <span>{sending ? "Sending..." : "Send Template"}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

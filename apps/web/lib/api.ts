@@ -2060,6 +2060,92 @@ async waListTemplates(token?: string | null) {
     }>("/whatsapp/templates/submit", body, token);
   }
 
+  async waGetLeadTemplatePreview(
+    contactId: string,
+    templateName?: string,
+    token?: string | null
+  ) {
+    const query = templateName ? `?templateName=${encodeURIComponent(templateName)}` : "";
+    return this.get<{
+      contact: {
+        id: string;
+        name: string;
+        phone?: string | null;
+        whatsapp?: string | null;
+        company?: string | null;
+        email?: string | null;
+        status?: string | null;
+        assignedAdvisor?: string | null;
+        normalizedPhone: string;
+      };
+      isWindowOpen: boolean;
+      lastInboundAt: string | null;
+      availableTemplates: Array<{
+        name: string;
+        category: "UTILITY" | "MARKETING";
+        language: string;
+        headerType: "NONE" | "TEXT" | "DOCUMENT" | "IMAGE";
+        headerText?: string;
+        bodyText: string;
+        footerText?: string;
+        buttons?: Array<{ type: string; text: string; url?: string }>;
+        variables: Array<{ param: string; name: string; sample: string }>;
+        description: string;
+        metaStatus: string;
+        isApproved: boolean;
+      }>;
+      resolvedTemplate: {
+        template: {
+          name: string;
+          category: string;
+          language: string;
+          headerType: string;
+          headerText?: string;
+          bodyText: string;
+          footerText?: string;
+          buttons?: Array<{ type: string; text: string; url?: string }>;
+        };
+        isApproved: boolean;
+        metaStatus: string;
+        variables: Array<{
+          param: string;
+          name: string;
+          leadField: string;
+          resolvedValue: string;
+          sample: string;
+        }>;
+        renderedHeader?: string;
+        renderedBody: string;
+        footer?: string;
+        buttons?: Array<{ type: string; text: string; url?: string }>;
+      };
+    }>(`/whatsapp/templates/lead-preview/${encodeURIComponent(contactId)}${query}`, token);
+  }
+
+  async waSendLeadTemplate(
+    body: {
+      contactId: string;
+      templateName: string;
+      templateLanguage?: string;
+      variables?: Record<string, string>;
+      confirmed: boolean;
+      templateHeader?: {
+        type: "document" | "image" | "text";
+        document?: { id?: string; link?: string; filename?: string };
+      };
+    },
+    token?: string | null
+  ) {
+    return this.post<{
+      messageId: string;
+      waMessageId?: string | null;
+      conversationId: string;
+      status: string;
+      to: string;
+      templateName: string;
+    }>("/whatsapp/templates/send-to-lead", body, token);
+  }
+
   /** Compose + send email to lead(s) via platform SMTP — POST /api/leads/send-email */
   async sendLeadEmail(
     body: {

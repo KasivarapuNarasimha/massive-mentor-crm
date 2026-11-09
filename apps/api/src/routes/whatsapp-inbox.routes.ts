@@ -37,6 +37,8 @@ import {
   getCatalogTemplates,
   previewTemplate,
   submitTemplate,
+  previewLeadTemplate,
+  sendLeadTemplate,
 } from "../controllers/whatsapp-inbox.controller.js";
 
 const router: Router = Router();
@@ -60,6 +62,8 @@ router.post(
   requireRole(["business_admin", "admin", "super_admin"]),
   submitTemplate
 );
+router.get("/templates/lead-preview/:contactId", previewLeadTemplate);
+router.post("/templates/send-to-lead", sendLeadTemplate);
 
 router.get("/conversations", listConversations);
 router.post("/conversations/open", openForContact);
