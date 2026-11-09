@@ -172,4 +172,86 @@ describe("WhatsApp Template Center Preview UX & Variable Mapping", () => {
     assert.notEqual(resolvedMap["{{2}}"], "AI CRM & WhatsApp Cloud API");
     assert.equal(resolvedMap["{{2}}"], "Cloud Data Platform");
   });
+
+  test("7. lead_enquiry_ack UTILITY-compliant wording verification", async () => {
+    const { getCatalogTemplates, renderTemplatePreview } = await import(
+      "../dist/services/whatsapp-template.service.js"
+    );
+
+    const catalog = getCatalogTemplates();
+    const ack = catalog.find((t) => t.name === "lead_enquiry_ack");
+    assert.ok(ack, "lead_enquiry_ack must exist");
+
+    // 1. Verify exact bodyText matches UTILITY wording with commercial CTA removed
+    const expectedBody =
+      "Hello {{1}}, thank you for reaching out to us regarding {{2}}. One of our product specialists will connect with you shortly.";
+    assert.equal(ack.bodyText, expectedBody);
+
+    // 2. Verify component body text matches exactly
+    const bodyComp = ack.components.find((c) => c.type === "BODY");
+    assert.equal(bodyComp.text, expectedBody);
+
+    // 3. Verify removed phrase is absent
+    assert.ok(!ack.bodyText.includes("In the meantime, you can explore our solutions"));
+    assert.ok(!ack.bodyText.includes("https://massivementor.in"));
+
+    // 4. Verify category, language, header, footer, buttons, variables preserved
+    assert.equal(ack.category, "UTILITY");
+    assert.equal(ack.language, "en_US");
+    assert.equal(ack.headerType, "TEXT");
+    assert.equal(ack.headerText, "Welcome to Massive Mentor");
+    assert.equal(ack.footerText, "Massive Mentor Support");
+    assert.equal(ack.buttons.length, 2);
+    assert.equal(ack.buttons[0].text, "Talk to an Agent");
+    assert.equal(ack.buttons[1].text, "Request Callback");
+    assert.equal(ack.variables.length, 2);
+    assert.equal(ack.variables[0].param, "{{1}}");
+    assert.equal(ack.variables[1].param, "{{2}}");
+
+    // 5. Verify renderTemplatePreview produces exact expected rendered text
+    const preview = renderTemplatePreview("lead_enquiry_ack");
+    assert.equal(
+      preview.renderedBody,
+      "Hello Suresh Kumar, thank you for reaching out to us regarding AI CRM & WhatsApp Cloud API. One of our product specialists will connect with you shortly."
+    );
+  });
+
+  test("8. Verify all other catalog templates are completely unmodified", async () => {
+    const { getCatalogTemplates } = await import(
+      "../dist/services/whatsapp-template.service.js"
+    );
+
+    const catalog = getCatalogTemplates();
+    assert.equal(catalog.length, 6, "Must maintain exactly 6 standard catalog templates");
+
+    const templateNames = catalog.map((t) => t.name);
+    assert.deepEqual(templateNames, [
+      "appointment_confirmation",
+      "follow_up_reminder",
+      "lead_enquiry_ack",
+      "brochure_document_share",
+      "payment_reminder",
+      "service_update",
+    ]);
+
+    // Check appointment_confirmation
+    const apt = catalog.find((t) => t.name === "appointment_confirmation");
+    assert.ok(apt.bodyText.includes("appointment with {{2}} has been confirmed for {{3}} at {{4}}"));
+
+    // Check follow_up_reminder
+    const flw = catalog.find((t) => t.name === "follow_up_reminder");
+    assert.ok(flw.bodyText.includes("quick follow-up regarding our discussion about {{2}}"));
+
+    // Check brochure_document_share
+    const brc = catalog.find((t) => t.name === "brochure_document_share");
+    assert.ok(brc.bodyText.includes("attached the brochure and product details for {{2}}"));
+
+    // Check payment_reminder
+    const pay = catalog.find((t) => t.name === "payment_reminder");
+    assert.ok(pay.bodyText.includes("invoice {{2}} for ₹{{3}} is due on {{4}}"));
+
+    // Check service_update
+    const srv = catalog.find((t) => t.name === "service_update");
+    assert.ok(srv.bodyText.includes("important update regarding {{2}}: {{3}}"));
+  });
 });

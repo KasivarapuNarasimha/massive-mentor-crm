@@ -150,7 +150,7 @@ export const STANDARD_TEMPLATES: StandardTemplateDefinition[] = [
     headerType: "TEXT",
     headerText: "Welcome to Massive Mentor",
     bodyText:
-      "Hello {{1}}, thank you for reaching out to us regarding {{2}}. One of our product specialists will connect with you shortly. In the meantime, you can explore our solutions at https://massivementor.in.",
+      "Hello {{1}}, thank you for reaching out to us regarding {{2}}. One of our product specialists will connect with you shortly.",
     footerText: "Massive Mentor Support",
     description: "Instant acknowledgement when a lead submits an inquiry.",
     buttons: [
@@ -169,7 +169,7 @@ export const STANDARD_TEMPLATES: StandardTemplateDefinition[] = [
       },
       {
         type: "BODY",
-        text: "Hello {{1}}, thank you for reaching out to us regarding {{2}}. One of our product specialists will connect with you shortly. In the meantime, you can explore our solutions at https://massivementor.in.",
+        text: "Hello {{1}}, thank you for reaching out to us regarding {{2}}. One of our product specialists will connect with you shortly.",
         example: {
           body_text: [["Suresh Kumar", "AI CRM & WhatsApp Cloud API"]],
         },
