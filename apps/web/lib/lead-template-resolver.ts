@@ -12,12 +12,20 @@ export interface ContactLeadFields {
   phone?: string | null;
   whatsapp?: string | null;
   status?: string | null;
-  value?: number | string | null;
+  value?: number | string | { toString(): string } | null;
   assignedTo?: string | null;
   assignedToName?: string | null;
   nextFollowUp?: string | Date | null;
-  customFields?: Record<string, unknown> | null;
+  customFields?: Record<string, unknown> | null | unknown;
   industry?: string | null;
+}
+
+export interface InvoiceLookupData {
+  number: string;
+  total: number | string | { toString(): string };
+  outstandingAmount?: number | string | null;
+  dueDate?: string | Date | null;
+  status?: string;
 }
 
 export interface ResolvedVariable {
@@ -28,11 +36,70 @@ export interface ResolvedVariable {
   sample: string;
 }
 
+export function normalizeIndianE164Phone(rawPhone: string | null | undefined): {
+  digits: string;
+  e164: string;
+  localTen: string;
+  isValid: boolean;
+  hasDuplicateCountryCode: boolean;
+} {
+  if (!rawPhone) {
+    return { digits: "", e164: "", localTen: "", isValid: false, hasDuplicateCountryCode: false };
+  }
+
+  let digits = String(rawPhone).replace(/\D/g, "");
+
+  if (digits.startsWith("00")) digits = digits.slice(2);
+  if (digits.startsWith("0") && digits.length === 11) digits = digits.slice(1);
+
+  let hasDuplicateCountryCode = false;
+  if (digits.length === 14 && digits.startsWith("9191") && /^[6-9]/.test(digits.slice(4))) {
+    hasDuplicateCountryCode = true;
+    digits = digits.slice(2);
+  } else if (digits.length === 12 && digits.startsWith("91") && digits.slice(2).startsWith("91") && /^[6-9]/.test(digits.slice(4))) {
+    hasDuplicateCountryCode = true;
+    digits = digits.slice(2);
+  }
+
+  if (digits.length === 10 && /^[6-9]/.test(digits)) {
+    return {
+      digits: `91${digits}`,
+      e164: `+91${digits}`,
+      localTen: digits,
+      isValid: true,
+      hasDuplicateCountryCode,
+    };
+  }
+
+  if (digits.length === 12 && digits.startsWith("91") && /^[6-9]/.test(digits.slice(2))) {
+    return {
+      digits,
+      e164: `+${digits}`,
+      localTen: digits.slice(2),
+      isValid: true,
+      hasDuplicateCountryCode,
+    };
+  }
+
+  if (digits.length >= 10 && digits.length <= 15) {
+    const local = digits.length > 10 ? digits.slice(-10) : digits;
+    return {
+      digits,
+      e164: `+${digits}`,
+      localTen: local,
+      isValid: true,
+      hasDuplicateCountryCode,
+    };
+  }
+
+  return { digits, e164: digits ? `+${digits}` : "", localTen: digits, isValid: false, hasDuplicateCountryCode };
+}
+
 export function extractProductInterest(contact: ContactLeadFields): string {
-  const cf = contact.customFields;
+  const cf = contact.customFields as Record<string, unknown> | null | undefined;
   if (cf && typeof cf === "object") {
     for (const key of ["service", "services", "product", "products", "interestedIn", "interested_in", "program", "course", "requirement"]) {
-      const val = cf[key];
+      const val = (cf as Record<string, unknown>)[key];
       if (typeof val === "string" && val.trim()) return val.trim();
       if (Array.isArray(val) && val.length > 0) {
         const parts = val.filter((v) => typeof v === "string" && v.trim()) as string[];
@@ -43,6 +110,13 @@ export function extractProductInterest(contact: ContactLeadFields): string {
   if (contact.industry && contact.industry.trim()) return `${contact.industry.trim()} Solutions`;
   if (contact.company && contact.company.trim()) return contact.company.trim();
   return "AI CRM & WhatsApp Cloud API Solutions";
+}
+
+export function formatIndianCurrency(amount: number | string | { toString(): string } | null | undefined): string {
+  if (amount == null || amount === "") return "0";
+  const num = typeof amount === "number" ? amount : parseFloat(String(amount).replace(/[^\d.]/g, ""));
+  if (isNaN(num)) return String(amount);
+  return num.toLocaleString("en-IN", { maximumFractionDigits: 2 });
 }
 
 export function formatAppointmentDate(dateInput?: string | Date | null): string {
@@ -68,9 +142,14 @@ function formatDateWithSuffix(d: Date): string {
 
 export function formatAppointmentTime(dateInput?: string | Date | null): string {
   if (!dateInput) return "11:00 AM IST";
+  if (typeof dateInput === "string" && /^\d{1,2}:\d{2}\s*(am|pm)?/i.test(dateInput.trim())) {
+    const str = dateInput.trim();
+    return str.toUpperCase().includes("IST") ? str : `${str} IST`;
+  }
   const d = new Date(dateInput);
-  if (isNaN(d.getTime())) return "11:00 AM IST";
-  return d.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", hour12: true }) + " IST";
+  if (isNaN(d.getTime())) return String(dateInput);
+  const timeStr = d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", hour12: true });
+  return `${timeStr} IST`;
 }
 
 export function resolveTemplateVariablesForLead(
@@ -79,10 +158,12 @@ export function resolveTemplateVariablesForLead(
   contact: ContactLeadFields,
   options?: {
     advisorName?: string;
+    invoice?: InvoiceLookupData;
     customValues?: Record<string, string>;
   }
 ): ResolvedVariable[] {
   const overrides = options?.customValues || {};
+  const cf = (contact.customFields as Record<string, unknown> | null | undefined) || {};
   const customerName = (contact.name || "").trim() || "Valued Customer";
   const productInterest = extractProductInterest(contact);
   const advisor = options?.advisorName || contact.assignedToName || "Massive Mentor Advisor";
@@ -100,11 +181,23 @@ export function resolveTemplateVariablesForLead(
           leadField = "Assigned Advisor (assignedToName)";
           resolved = advisor;
         } else if (v.param === "{{3}}") {
-          leadField = "Next Follow-up Date (contact.nextFollowUp)";
-          resolved = formatAppointmentDate(contact.nextFollowUp);
+          leadField = "Appointment Date";
+          if (cf.appointment_date || cf.appointmentDate || cf.date) {
+            resolved = formatAppointmentDate(String(cf.appointment_date || cf.appointmentDate || cf.date));
+          } else if (contact.nextFollowUp) {
+            resolved = formatAppointmentDate(contact.nextFollowUp);
+          } else {
+            resolved = formatAppointmentDate(null);
+          }
         } else if (v.param === "{{4}}") {
-          leadField = "Next Follow-up Time (contact.nextFollowUp)";
-          resolved = formatAppointmentTime(contact.nextFollowUp);
+          leadField = "Appointment Time";
+          if (cf.appointment_time || cf.appointmentTime || cf.time) {
+            resolved = formatAppointmentTime(String(cf.appointment_time || cf.appointmentTime || cf.time));
+          } else if (contact.nextFollowUp) {
+            resolved = formatAppointmentTime(contact.nextFollowUp);
+          } else {
+            resolved = "11:00 AM IST";
+          }
         }
         break;
 
@@ -117,7 +210,13 @@ export function resolveTemplateVariablesForLead(
           resolved = productInterest;
         } else if (v.param === "{{3}}") {
           leadField = "Proposed Time";
-          resolved = formatAppointmentTime(contact.nextFollowUp);
+          if (cf.follow_up_time || cf.followUpTime) {
+            resolved = formatAppointmentTime(String(cf.follow_up_time || cf.followUpTime));
+          } else if (contact.nextFollowUp) {
+            resolved = formatAppointmentTime(contact.nextFollowUp);
+          } else {
+            resolved = "3:30 PM IST";
+          }
         }
         break;
 
@@ -137,7 +236,7 @@ export function resolveTemplateVariablesForLead(
           resolved = customerName;
         } else if (v.param === "{{2}}") {
           leadField = "Brochure Title / Solution";
-          resolved = `${productInterest} Overview`;
+          resolved = String(cf.brochure_title || cf.brochureTitle || `${productInterest} Overview`);
         }
         break;
 
@@ -146,14 +245,39 @@ export function resolveTemplateVariablesForLead(
           leadField = "Lead Name (contact.name)";
           resolved = customerName;
         } else if (v.param === "{{2}}") {
-          leadField = "Invoice Reference";
-          resolved = "INV-" + (contact.id ? contact.id.slice(-6).toUpperCase() : "2026-0042");
+          leadField = "Invoice Reference (from Finance Invoice records)";
+          if (options?.invoice?.number) {
+            resolved = options.invoice.number;
+          } else if (cf.invoice_number || cf.invoiceNumber) {
+            resolved = String(cf.invoice_number || cf.invoiceNumber);
+          } else {
+            leadField = "Invoice Reference (No invoice found - manual entry required)";
+            resolved = "";
+          }
         } else if (v.param === "{{3}}") {
-          leadField = "Deal Value / Amount Due";
-          resolved = contact.value != null && contact.value !== "" ? String(contact.value) : "35,400";
+          leadField = "Actual Outstanding Amount Due (from Finance Invoice records)";
+          if (options?.invoice?.outstandingAmount != null) {
+            resolved = formatIndianCurrency(options.invoice.outstandingAmount);
+          } else if (options?.invoice?.total != null) {
+            resolved = formatIndianCurrency(options.invoice.total);
+          } else if (cf.amount_due || cf.amountDue) {
+            resolved = formatIndianCurrency(cf.amount_due as string | number);
+          } else {
+            leadField = "Actual Outstanding Amount (No invoice found - manual entry required)";
+            resolved = "";
+          }
         } else if (v.param === "{{4}}") {
-          leadField = "Due Date (nextFollowUp)";
-          resolved = formatAppointmentDate(contact.nextFollowUp);
+          leadField = "Due Date (from Invoice dueDate)";
+          if (options?.invoice?.dueDate) {
+            resolved = formatAppointmentDate(options.invoice.dueDate);
+          } else if (cf.due_date || cf.dueDate) {
+            resolved = formatAppointmentDate(String(cf.due_date || cf.dueDate));
+          } else if (contact.nextFollowUp) {
+            resolved = formatAppointmentDate(contact.nextFollowUp);
+          } else {
+            leadField = "Due Date (No invoice found - manual entry required)";
+            resolved = "";
+          }
         }
         break;
 
@@ -166,7 +290,7 @@ export function resolveTemplateVariablesForLead(
           resolved = productInterest;
         } else if (v.param === "{{3}}") {
           leadField = "Update Details";
-          resolved = String(contact.customFields?.update_details || "High-speed WhatsApp template messaging is active");
+          resolved = String(cf.update_details || cf.updateDetails || "High-speed WhatsApp template messaging is active");
         }
         break;
 

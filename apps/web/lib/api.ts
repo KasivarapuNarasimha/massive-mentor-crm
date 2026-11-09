@@ -2077,7 +2077,18 @@ async waListTemplates(token?: string | null) {
         status?: string | null;
         assignedAdvisor?: string | null;
         normalizedPhone: string;
+        e164Phone?: string;
+        isPhoneValid?: boolean;
+        optInStatus?: "opted_in" | "opted_out" | "unknown";
       };
+      hasOutstandingInvoice?: boolean;
+      invoiceDetails?: {
+        number: string;
+        total: number;
+        outstandingAmount: number;
+        dueDate?: string | Date | null;
+        status?: string;
+      } | null;
       isWindowOpen: boolean;
       lastInboundAt: string | null;
       availableTemplates: Array<{

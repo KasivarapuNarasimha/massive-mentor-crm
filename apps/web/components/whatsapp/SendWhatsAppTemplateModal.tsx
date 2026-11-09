@@ -3,7 +3,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
-import { resolveTemplateVariablesForLead, type ResolvedVariable } from "@/lib/lead-template-resolver";
+import {
+  resolveTemplateVariablesForLead,
+  normalizeIndianE164Phone,
+  type InvoiceLookupData,
+} from "@/lib/lead-template-resolver";
 
 // Zero-dependency SVG Icons
 function IconFileText({ className = "w-4 h-4" }: { className?: string }) {
@@ -158,6 +162,9 @@ export function SendWhatsAppTemplateModal({
   const [lastInboundAt, setLastInboundAt] = useState<string | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [sending, setSending] = useState(false);
+  const [optInStatus, setOptInStatus] = useState<"opted_in" | "opted_out" | "unknown">("opted_in");
+  const [invoiceDetails, setInvoiceDetails] = useState<InvoiceLookupData | null>(null);
+  const [hasOutstandingInvoice, setHasOutstandingInvoice] = useState(false);
 
   // Load template catalog and lead variable preview from server
   const loadPreview = useCallback(
@@ -170,6 +177,11 @@ export function SendWhatsAppTemplateModal({
           setAvailableTemplates(res.data.availableTemplates || []);
           setIsWindowOpen(res.data.isWindowOpen);
           setLastInboundAt(res.data.lastInboundAt);
+          if (res.data.contact?.optInStatus) {
+            setOptInStatus(res.data.contact.optInStatus as "opted_in" | "opted_out");
+          }
+          setInvoiceDetails(res.data.invoiceDetails || null);
+          setHasOutstandingInvoice(Boolean(res.data.hasOutstandingInvoice));
 
           const tmpl = res.data.resolvedTemplate;
           if (tmpl?.template) {
@@ -216,7 +228,9 @@ export function SendWhatsAppTemplateModal({
     const tmpl = availableTemplates.find((t) => t.name === name);
     if (tmpl) {
       // Re-resolve variables for this specific template using client resolver
-      const resolved = resolveTemplateVariablesForLead(name, tmpl.variables, contact);
+      const resolved = resolveTemplateVariablesForLead(name, tmpl.variables, contact, {
+        invoice: invoiceDetails || undefined,
+      });
       const initial: Record<string, string> = {};
       resolved.forEach((v) => {
         initial[v.param] = v.resolvedValue;
@@ -231,7 +245,10 @@ export function SendWhatsAppTemplateModal({
       const resolved = resolveTemplateVariablesForLead(
         selectedTemplate.name,
         selectedTemplate.variables,
-        contact
+        contact,
+        {
+          invoice: invoiceDetails || undefined,
+        }
       );
       const initial: Record<string, string> = {};
       resolved.forEach((v) => {
@@ -253,18 +270,27 @@ export function SendWhatsAppTemplateModal({
     return text;
   }, [selectedTemplate, variableValues]);
 
-  // Validation
-  const cleanPhone = (contact.phone || contact.whatsapp || "").replace(/\D/g, "");
-  const isPhoneValid = cleanPhone.length >= 10;
+  // Normalized Phone & Validation
+  const phoneInfo = useMemo(
+    () => normalizeIndianE164Phone(contact.whatsapp || contact.phone || ""),
+    [contact.whatsapp, contact.phone]
+  );
+  const isPhoneValid = phoneInfo.isValid;
+  const isOptedOut = optInStatus === "opted_out";
   const isTemplateApproved = selectedTemplate?.isApproved === true;
   const areAllVariablesFilled = selectedTemplate
     ? selectedTemplate.variables.every((v) => (variableValues[v.param] || "").trim().length > 0)
     : false;
 
-  const canSend = isPhoneValid && isTemplateApproved && confirmed && areAllVariablesFilled && !sending;
+  const canSend =
+    isPhoneValid && !isOptedOut && isTemplateApproved && confirmed && areAllVariablesFilled && !sending;
 
   // Send action
   const handleSend = async () => {
+    if (isOptedOut) {
+      toast.error("Cannot send: Contact has explicitly opted out of WhatsApp messages.");
+      return;
+    }
     if (!canSend || !selectedTemplate) {
       if (!isTemplateApproved) {
         toast.error(`Cannot send: Template "${selectedTemplate?.name}" is not approved by Meta yet.`);
@@ -324,7 +350,14 @@ export function SendWhatsAppTemplateModal({
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
               Recipient: <strong className="text-slate-800 dark:text-slate-200">{contact.name}</strong>{" "}
-              {contact.phone ? `(${contact.phone})` : ""} {contact.company ? `· ${contact.company}` : ""}
+              {phoneInfo.isValid ? (
+                <span className="font-mono text-slate-700 dark:text-slate-300">({phoneInfo.e164})</span>
+              ) : contact.phone ? (
+                `(${contact.phone})`
+              ) : (
+                ""
+              )}{" "}
+              {contact.company ? `· ${contact.company}` : ""}
             </p>
           </div>
 
@@ -339,8 +372,8 @@ export function SendWhatsAppTemplateModal({
 
         {/* Modal Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
-          {/* 24-Hour Window & Meta Approval Status Alert */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+          {/* Status Alert Grid: 24h Window, Meta Status, Opt-In Status */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
             <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/40 flex items-center gap-2.5">
               <div
                 className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
@@ -353,12 +386,14 @@ export function SendWhatsAppTemplateModal({
               </div>
               <div className="min-w-0">
                 <p className="font-semibold text-slate-900 dark:text-white">
-                  {isWindowOpen ? "24-Hour Session Active" : "Outside 24-Hour Window"}
+                  {isWindowOpen ? "24-Hour Active" : "Outside 24-Hour"}
                 </p>
                 <p className="text-[11px] text-slate-500">
-                  {isWindowOpen
-                    ? `Session open since ${new Date(lastInboundAt!).toLocaleTimeString()}`
-                    : "Meta requires an approved template to initiate contact."}
+                  {isWindowOpen && lastInboundAt
+                    ? `Session open (${new Date(lastInboundAt).toLocaleTimeString()})`
+                    : isWindowOpen
+                    ? "Active session"
+                    : "Approved template required."}
                 </p>
               </div>
             </div>
@@ -387,13 +422,82 @@ export function SendWhatsAppTemplateModal({
                   </span>
                 </p>
                 <p className="text-[11px] text-slate-500">
-                  {isTemplateApproved
-                    ? "Verified & Approved on Meta Cloud API"
-                    : "Not approved by Meta. Sending is blocked."}
+                  {isTemplateApproved ? "Verified & Approved" : "Submission required"}
+                </p>
+              </div>
+            </div>
+
+            <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/40 flex items-center gap-2.5">
+              <div
+                className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                  isOptedOut
+                    ? "bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300"
+                    : "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300"
+                }`}
+              >
+                <IconShieldCheck className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <p className="font-semibold text-slate-900 dark:text-white">
+                  Opt-In:{" "}
+                  <span
+                    className={
+                      isOptedOut
+                        ? "text-rose-600 dark:text-rose-400 font-bold"
+                        : "text-emerald-600 dark:text-emerald-400 font-bold"
+                    }
+                  >
+                    {isOptedOut ? "OPTED OUT" : "VERIFIED"}
+                  </span>
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  {isOptedOut ? "Messages blocked by policy" : "Customer consent valid"}
                 </p>
               </div>
             </div>
           </div>
+
+          {/* Opt-Out Warning Banner */}
+          {isOptedOut && (
+            <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/60 flex items-start gap-2.5">
+              <IconAlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 mt-0.5 shrink-0" />
+              <div className="text-xs text-rose-800 dark:text-rose-200">
+                <p className="font-semibold">Recipient Has Opted Out of WhatsApp</p>
+                <p className="mt-0.5 leading-relaxed">
+                  This lead has explicitly opted out of WhatsApp messages or has revoked consent. Sending is blocked server-side and cannot be overridden.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* Payment Reminder Invoice Status Banner */}
+          {selectedTemplateName === "payment_reminder" && (
+            <div
+              className={`p-3 rounded-xl border text-xs flex items-start gap-2.5 ${
+                hasOutstandingInvoice && invoiceDetails
+                  ? "bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/60 text-emerald-800 dark:text-emerald-200"
+                  : "bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800/60 text-amber-800 dark:text-amber-200"
+              }`}
+            >
+              <IconFileText className="w-4 h-4 mt-0.5 shrink-0" />
+              <div>
+                <p className="font-semibold">
+                  {hasOutstandingInvoice && invoiceDetails
+                    ? `Linked Invoice Found: ${invoiceDetails.number}`
+                    : "No Outstanding Invoice Record Linked"}
+                </p>
+                <p className="mt-0.5 leading-relaxed">
+                  {hasOutstandingInvoice && invoiceDetails
+                    ? `Total: ₹${invoiceDetails.total} · Outstanding: ₹${invoiceDetails.outstandingAmount} · Due: ${
+                        invoiceDetails.dueDate
+                          ? new Date(invoiceDetails.dueDate).toLocaleDateString("en-IN")
+                          : "Immediate"
+                      }. Outstanding balance automatically resolved.`
+                    : "No unpaid invoice is associated with this lead. Please enter the invoice reference and payable amount manually below."}
+                </p>
+              </div>
+            </div>
+          )}
 
           {/* Warning Banner when current WABA has 0 approved templates */}
           {!isTemplateApproved && (
@@ -585,13 +689,15 @@ export function SendWhatsAppTemplateModal({
               type="checkbox"
               checked={confirmed}
               onChange={(e) => setConfirmed(e.target.checked)}
-              disabled={!isTemplateApproved}
+              disabled={!isTemplateApproved || isOptedOut || !isPhoneValid}
               className="mt-0.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 disabled:opacity-50"
             />
             <span className="text-xs text-slate-600 dark:text-slate-400">
               I explicitly confirm dispatching this approved template to{" "}
               <strong className="text-slate-800 dark:text-slate-200">{contact.name}</strong> at{" "}
-              <strong className="font-mono text-slate-800 dark:text-slate-200">+{cleanPhone}</strong>.
+              <strong className="font-mono text-slate-800 dark:text-slate-200">
+                {phoneInfo.isValid ? phoneInfo.e164 : contact.phone || "unknown"}
+              </strong>.
             </span>
           </label>
 

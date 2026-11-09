@@ -6,6 +6,7 @@ import { prisma } from "../lib/prisma.js";
 import { getUserBusinessId } from "../services/field-engine.service.js";
 import { isCustomerWindowOpen } from "../services/whatsapp.service.js";
 import { normalizeWaPhone } from "../services/whatsapp-inbox.service.js";
+import type { InvoiceLookupData } from "../services/lead-template-resolver.service.js";
 
 export async function listConversations(req: AuthenticatedRequest, res: Response) {
   try {
@@ -598,15 +599,64 @@ export async function previewLeadTemplate(req: AuthenticatedRequest, res: Respon
       // Best effort fallback
     }
 
-    const { renderLeadTemplatePreview } = await import("../services/lead-template-resolver.service.js");
+    const { renderLeadTemplatePreview, normalizeIndianE164Phone } = await import("../services/lead-template-resolver.service.js");
 
-    const phone = normalizeWaPhone(contact.whatsapp || contact.phone || "");
+    const phoneInfo = normalizeIndianE164Phone(contact.whatsapp || contact.phone || "");
 
     const conv = await prisma.whatsAppConversation.findFirst({
-      where: { businessId, phone },
+      where: {
+        businessId,
+        OR: [
+          { phone: phoneInfo.digits },
+          { phone: phoneInfo.localTen },
+          { contactId: contact.id },
+        ],
+      },
       select: { id: true, lastInboundAt: true },
     });
     const isWindowOpen = isCustomerWindowOpen(conv?.lastInboundAt);
+
+    // Query actual invoice record if any for payment reminder
+    const invoice = await prisma.invoice.findFirst({
+      where: {
+        businessId,
+        OR: [
+          { contactId: contact.id },
+          { sourceId: contact.id },
+        ],
+        status: { in: ["sent", "overdue", "draft"] },
+      },
+      orderBy: { createdAt: "desc" },
+      include: {
+        payments: true,
+      },
+    });
+
+    let invoiceLookup: InvoiceLookupData | undefined;
+    if (invoice) {
+      const totalNum = Number(invoice.total);
+      const paidSum = ((invoice as unknown as { payments?: Array<{ amount: unknown }> }).payments || []).reduce(
+        (acc: number, p: { amount: unknown }) => acc + Number(p.amount),
+        0
+      );
+      const outstanding = Math.max(0, totalNum - paidSum);
+      invoiceLookup = {
+        number: invoice.number,
+        total: totalNum,
+        outstandingAmount: outstanding,
+        dueDate: invoice.dueDate,
+        status: invoice.status,
+      };
+    }
+
+    // Customer WhatsApp opt-in check
+    const cf = (contact.customFields || {}) as Record<string, unknown>;
+    const isOptedOut =
+      cf.whatsapp_opt_in === false ||
+      cf.whatsappOptIn === false ||
+      cf.opt_in === "no" ||
+      String(cf.whatsapp_consent || "").toLowerCase() === "opt_out";
+    const optInStatus = isOptedOut ? "opted_out" : "opted_in";
 
     const enrichedCatalog = STANDARD_TEMPLATES.map((t) => {
       const live = metaTemplates.find((m) => m.name.toLowerCase() === t.name.toLowerCase());
@@ -623,10 +673,10 @@ export async function previewLeadTemplate(req: AuthenticatedRequest, res: Respon
 
     const resolved = renderLeadTemplatePreview(templateName, {
       ...contact,
-      value: contact.value != null ? String(contact.value) : null,
       assignedToName: assignedAdvisorName,
     }, {
       advisorName: assignedAdvisorName,
+      invoice: invoiceLookup,
       metaStatus: currentStatus,
     });
 
@@ -642,8 +692,13 @@ export async function previewLeadTemplate(req: AuthenticatedRequest, res: Respon
           email: contact.email,
           status: contact.status,
           assignedAdvisor: assignedAdvisorName,
-          normalizedPhone: phone,
+          normalizedPhone: phoneInfo.digits,
+          e164Phone: phoneInfo.e164,
+          isPhoneValid: phoneInfo.isValid,
+          optInStatus,
         },
+        hasOutstandingInvoice: !!invoiceLookup,
+        invoiceDetails: invoiceLookup || null,
         isWindowOpen,
         lastInboundAt: conv?.lastInboundAt ? conv.lastInboundAt.toISOString() : null,
         availableTemplates: enrichedCatalog,
@@ -684,12 +739,33 @@ export async function sendLeadTemplate(req: AuthenticatedRequest, res: Response)
       return res.status(404).json({ success: false, error: "Lead/Contact not found" });
     }
 
-    const phone = normalizeWaPhone(contact.whatsapp || contact.phone || "");
-    if (phone.length < 10) {
-      return res.status(400).json({ success: false, error: "Lead does not have a valid WhatsApp phone number (minimum 10 digits)" });
+    // 1) Verify customer WhatsApp opt-in
+    const cf = (contact.customFields || {}) as Record<string, unknown>;
+    const isOptedOut =
+      cf.whatsapp_opt_in === false ||
+      cf.whatsappOptIn === false ||
+      cf.opt_in === "no" ||
+      String(cf.whatsapp_consent || "").toLowerCase() === "opt_out";
+    if (isOptedOut) {
+      return res.status(400).json({
+        success: false,
+        error: "Cannot send WhatsApp message: Contact has explicitly opted out of WhatsApp communications.",
+      });
     }
 
-    // STRICT META APPROVAL ENFORCEMENT
+    // 2) Phone normalization (avoid duplicate 91 country codes, standard E.164 digits)
+    const { normalizeIndianE164Phone, resolveTemplateVariablesForLead } = await import(
+      "../services/lead-template-resolver.service.js"
+    );
+    const phoneInfo = normalizeIndianE164Phone(contact.whatsapp || contact.phone || "");
+    if (!phoneInfo.isValid) {
+      return res.status(400).json({
+        success: false,
+        error: "Lead does not have a valid WhatsApp phone number (minimum 10 digits required).",
+      });
+    }
+
+    // 3) Strict Meta Approval Enforcement
     const { listTemplatesFromMeta } = await import("../services/whatsapp-template.service.js");
     const metaRes = await listTemplatesFromMeta(req.user.id);
     const metaTemplates = metaRes.metaTemplates || [];
@@ -705,25 +781,53 @@ export async function sendLeadTemplate(req: AuthenticatedRequest, res: Response)
       });
     }
 
-    // Resolve template variables
-    const { resolveTemplateVariablesForLead } = await import("../services/lead-template-resolver.service.js");
-    const resolvedVars = resolveTemplateVariablesForLead(String(templateName), {
-      ...contact,
-      value: contact.value != null ? String(contact.value) : null,
-    }, {
+    // 4) Query actual invoice if payment reminder template
+    let invoiceLookup: InvoiceLookupData | undefined;
+    if (String(templateName) === "payment_reminder") {
+      const invoice = await prisma.invoice.findFirst({
+        where: {
+          businessId,
+          OR: [{ contactId: contact.id }, { sourceId: contact.id }],
+          status: { in: ["sent", "overdue", "draft"] },
+        },
+        orderBy: { createdAt: "desc" },
+        include: {
+          payments: true,
+        },
+      });
+      if (invoice) {
+        const totalNum = Number(invoice.total);
+        const paidSum = ((invoice as unknown as { payments?: Array<{ amount: unknown }> }).payments || []).reduce(
+          (acc: number, p: { amount: unknown }) => acc + Number(p.amount),
+          0
+        );
+        const outstanding = Math.max(0, totalNum - paidSum);
+        invoiceLookup = {
+          number: invoice.number,
+          total: totalNum,
+          outstandingAmount: outstanding,
+          dueDate: invoice.dueDate,
+          status: invoice.status,
+        };
+      }
+    }
+
+    // 5) Resolve template variables
+    const resolvedVars = resolveTemplateVariablesForLead(String(templateName), contact, {
+      invoice: invoiceLookup,
       customValues: variables || {},
     });
     const templateParams = resolvedVars.map((v) => v.resolvedValue);
 
-    // 1) Link / Open Conversation (guarantees deduplication and lead association)
+    // 6) Conversation Linking & Deduplication (guarantees existing thread reuse)
     const { openConversationForContact } = await import("../services/whatsapp-inbox.service.js");
     const { conversationId } = await openConversationForContact(req.user.id, contact.id);
 
-    // 2) Dispatch via sendWhatsAppCloudMessage
+    // 7) Dispatch via Meta Cloud API
     const { sendWhatsAppCloudMessage } = await import("../services/whatsapp.service.js");
     const record = await sendWhatsAppCloudMessage({
       userId: req.user.id,
-      to: phone,
+      to: phoneInfo.digits,
       contactId: contact.id,
       templateName: String(templateName),
       templateLanguage: templateLanguage || "en_US",
@@ -731,24 +835,32 @@ export async function sendLeadTemplate(req: AuthenticatedRequest, res: Response)
       templateHeader,
     });
 
-    // 3) Log activity in Lead Timeline
-    const { logActivity } = await import("../services/activity.service.js");
-    await logActivity({
-      userId: req.user.id,
-      businessId,
-      entityType: "contact",
-      entityId: contact.id,
-      action: "whatsapp_template_sent",
-      details: {
-        templateName: String(templateName),
-        language: templateLanguage || "en_US",
-        to: phone,
-        waMessageId: record.waMessageId,
-        messageId: record.id,
-        status: record.status,
-        variables: resolvedVars.map((v) => ({ param: v.param, value: v.resolvedValue })),
-      },
-    });
+    // 8) Crucial: Write timeline record ONLY AFTER actual successful Meta dispatch
+    if (record && record.status === "sent" && record.waMessageId) {
+      const { logActivity } = await import("../services/activity.service.js");
+      await logActivity({
+        userId: req.user.id,
+        businessId,
+        entityType: "contact",
+        entityId: contact.id,
+        action: "whatsapp_template_sent",
+        details: {
+          templateName: String(templateName),
+          language: templateLanguage || "en_US",
+          to: phoneInfo.digits,
+          e164: phoneInfo.e164,
+          waMessageId: record.waMessageId,
+          messageId: record.id,
+          status: record.status,
+          optInVerified: true,
+          optInSource: "crm_lead_consent",
+          optInTimestamp: new Date().toISOString(),
+          variables: resolvedVars.map((v) => ({ param: v.param, value: v.resolvedValue })),
+        },
+      });
+    } else {
+      throw new Error(`WhatsApp dispatch failed: message status is "${record?.status || "failed"}"`);
+    }
 
     res.json({
       success: true,
@@ -757,7 +869,7 @@ export async function sendLeadTemplate(req: AuthenticatedRequest, res: Response)
         waMessageId: record.waMessageId,
         conversationId,
         status: record.status,
-        to: phone,
+        to: phoneInfo.digits,
         templateName,
       },
     });
@@ -766,5 +878,6 @@ export async function sendLeadTemplate(req: AuthenticatedRequest, res: Response)
     res.status(errStatus(message)).json({ success: false, error: message });
   }
 }
+
 
 

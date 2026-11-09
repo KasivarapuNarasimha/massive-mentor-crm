@@ -32,7 +32,17 @@ const CONVERSATION_STATUSES = [
 ] as const;
 
 export function normalizeWaPhone(phone: string): string {
-  return String(phone || "").replace(/[^\d]/g, "");
+  let digits = String(phone || "").replace(/[^\d]/g, "");
+  if (!digits) return "";
+  if (digits.startsWith("00")) digits = digits.slice(2);
+  if (digits.startsWith("0") && digits.length === 11) digits = digits.slice(1);
+  if (digits.length === 14 && digits.startsWith("9191") && /^[6-9]/.test(digits.slice(4))) {
+    digits = digits.slice(2);
+  }
+  if (digits.length === 10 && /^[6-9]/.test(digits)) {
+    return `91${digits}`;
+  }
+  return digits;
 }
 
 async function requireBusiness(userId: string): Promise<string> {
@@ -151,9 +161,16 @@ export async function upsertConversationForMessage(opts: {
   const now = new Date();
   const isInbound = opts.direction === "inbound" && !opts.isInternal;
 
-  const existing = await prisma.whatsAppConversation.findUnique({
+  let existing = await prisma.whatsAppConversation.findUnique({
     where: { businessId_phone: { businessId, phone } },
   });
+
+  if (!existing && phone.length === 12 && phone.startsWith("91")) {
+    const rawTen = phone.slice(2);
+    existing = await prisma.whatsAppConversation.findFirst({
+      where: { businessId, phone: rawTen },
+    });
+  }
 
   if (existing) {
     const data: Record<string, unknown> = {
