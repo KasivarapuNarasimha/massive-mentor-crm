@@ -82,7 +82,7 @@ const OPTIONS: {
   {
     value: "system",
     label: "System",
-    description: "Match your OS",
+    description: "Match your OS settings",
     icon: (
       <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
         <path
@@ -99,7 +99,7 @@ const OPTIONS: {
 function ThemeIcon({ preference }: { preference: ThemePreference }) {
   if (preference === "light") {
     return (
-      <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
+      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
         <path
           strokeLinecap="round"
           strokeLinejoin="round"
@@ -111,7 +111,7 @@ function ThemeIcon({ preference }: { preference: ThemePreference }) {
   }
   if (preference === "system") {
     return (
-      <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
+      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
         <path
           strokeLinecap="round"
           strokeLinejoin="round"
@@ -122,7 +122,7 @@ function ThemeIcon({ preference }: { preference: ThemePreference }) {
     );
   }
   return (
-    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
+    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
       <path
         strokeLinecap="round"
         strokeLinejoin="round"
@@ -152,21 +152,27 @@ function persistTheme(pref: ThemePreference, crmToken: string | null) {
 }
 
 /**
- * Header theme control — uses next-themes directly so it always works
+ * Header and sidebar theme control — uses next-themes directly so it always works
  * even if ThemeSync context is missing. Persists to API when logged in.
  */
 export function ThemeToggle({
   className = "",
   showLabel = true,
+  placement = "auto",
 }: {
   className?: string;
   /** Show "Theme" text next to icon on sm+ screens */
   showLabel?: boolean;
+  /** Force menu placement upwards or downwards */
+  placement?: "top" | "bottom" | "auto";
 }) {
   const { theme, setTheme } = useTheme();
   const { token } = useAuth();
   const [mounted, setMounted] = useState(false);
   const [open, setOpen] = useState(false);
+  const [effectivePlacement, setEffectivePlacement] = useState<"top" | "bottom">(
+    placement === "top" ? "top" : "bottom"
+  );
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -175,6 +181,22 @@ export function ThemeToggle({
 
   useEffect(() => {
     if (!open) return;
+
+    if (placement === "top") {
+      setEffectivePlacement("top");
+    } else if (placement === "bottom") {
+      setEffectivePlacement("bottom");
+    } else if (ref.current && typeof window !== "undefined") {
+      const rect = ref.current.getBoundingClientRect();
+      const spaceBelow = window.innerHeight - rect.bottom;
+      const spaceAbove = rect.top;
+      if (spaceBelow < 250 && spaceAbove > spaceBelow) {
+        setEffectivePlacement("top");
+      } else {
+        setEffectivePlacement("bottom");
+      }
+    }
+
     const onDown = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
     };
@@ -187,7 +209,7 @@ export function ThemeToggle({
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [open]);
+  }, [open, placement]);
 
   const preference = normalizeTheme(theme);
 
@@ -197,78 +219,143 @@ export function ThemeToggle({
     setOpen(false);
   };
 
+  const isFullWidth = className.includes("w-full");
+
   return (
     <div className={`relative ${className}`} ref={ref} data-testid="theme-toggle">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="inline-flex items-center gap-1.5 min-h-11 px-2 sm:px-2.5 rounded-xl border border-border bg-card text-foreground hover:bg-muted focus-ring transition-colors touch-manipulation"
-        aria-label="Theme"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        title="Theme — Light, Dark, or System"
-        data-testid="theme-toggle-button"
-      >
-        {mounted ? <ThemeIcon preference={preference} /> : <ThemeIcon preference="system" />}
-        {showLabel && (
-          <span className="hidden sm:inline text-xs font-medium">Theme</span>
-        )}
-      </button>
+      {isFullWidth ? (
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          className="flex items-center justify-between w-full min-h-11 px-3 py-2 rounded-xl border border-border bg-card hover:bg-muted text-foreground transition-colors focus-ring touch-manipulation shadow-sm select-none"
+          aria-label="Theme settings"
+          aria-haspopup="menu"
+          aria-expanded={open}
+          title="Theme — Light, Dark, or System"
+          data-testid="theme-toggle-button"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-border bg-background text-foreground shrink-0">
+              {mounted ? <ThemeIcon preference={preference} /> : <ThemeIcon preference="system" />}
+            </span>
+            <div className="flex flex-col text-left leading-tight truncate">
+              <span className="text-xs font-semibold text-foreground">Theme</span>
+              <span className="text-[11px] font-medium text-violet-600 dark:text-violet-300 capitalize truncate">
+                {mounted ? preference : "system"}
+              </span>
+            </div>
+          </div>
+          <svg
+            className={`w-4 h-4 text-muted-foreground shrink-0 transition-transform duration-200 ${
+              open ? "rotate-180" : ""
+            }`}
+            fill="none"
+            stroke="currentColor"
+            viewBox="0 0 24 24"
+            aria-hidden
+          >
+            {effectivePlacement === "top" ? (
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 15l7-7 7 7" />
+            ) : (
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+            )}
+          </svg>
+        </button>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          className="inline-flex items-center gap-1.5 min-h-10 px-2 sm:px-2.5 rounded-xl border border-border bg-card text-foreground hover:bg-muted focus-ring transition-colors touch-manipulation select-none"
+          aria-label="Theme"
+          aria-haspopup="menu"
+          aria-expanded={open}
+          title="Theme — Light, Dark, or System"
+          data-testid="theme-toggle-button"
+        >
+          {mounted ? <ThemeIcon preference={preference} /> : <ThemeIcon preference="system" />}
+          {showLabel && (
+            <span className="hidden sm:inline text-xs font-semibold text-foreground">Theme</span>
+          )}
+        </button>
+      )}
+
       {open && (
         <div
-          className="absolute right-0 mt-2 w-56 rounded-xl border border-border bg-card shadow-xl z-[70] py-1 text-sm overflow-hidden"
+          className={`absolute z-[90] rounded-xl border border-border bg-card text-foreground shadow-2xl transition-all duration-150 flex flex-col ${
+            effectivePlacement === "top"
+              ? "bottom-full mb-2 left-0 right-0 sm:right-auto sm:w-64"
+              : isFullWidth
+              ? "top-full mt-2 left-0 right-0 sm:right-auto sm:w-64"
+              : "top-full mt-2 right-0 w-64"
+          } max-h-[calc(100vh-140px)] sm:max-h-80 overflow-y-auto overscroll-contain`}
+          style={{ WebkitOverflowScrolling: "touch" }}
           role="menu"
-          aria-label="Theme"
+          aria-label="Theme settings"
           data-testid="theme-toggle-menu"
         >
-          <div className="px-3 py-2 border-b border-border">
-            <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-              Theme
+          <div className="px-3.5 py-2.5 border-b border-border bg-muted/60 sticky top-0 z-10 backdrop-blur flex items-center justify-between shrink-0">
+            <span className="text-xs font-bold text-foreground uppercase tracking-wider">
+              Theme Settings
+            </span>
+            <span className="text-[11px] font-semibold text-violet-600 dark:text-violet-300 capitalize bg-violet-500/10 px-1.5 py-0.5 rounded border border-violet-500/20">
+              {mounted ? preference : "system"} active
             </span>
           </div>
-          {OPTIONS.map((opt) => {
-            const active = mounted && preference === opt.value;
-            return (
-              <button
-                key={opt.value}
-                type="button"
-                role="menuitemradio"
-                aria-checked={active}
-                onClick={() => apply(opt.value)}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 text-left transition-colors ${
-                  active
-                    ? "bg-primary/10 text-foreground"
-                    : "text-muted-foreground hover:bg-muted hover:text-foreground"
-                }`}
-                data-testid={`theme-option-${opt.value}`}
-              >
-                <span
-                  className={`flex h-8 w-8 items-center justify-center rounded-lg border ${
+
+          <div className="p-1.5 space-y-1">
+            {OPTIONS.map((opt) => {
+              const active = mounted && preference === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={active}
+                  onClick={() => apply(opt.value)}
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-left transition-all ${
                     active
-                      ? "border-primary/40 bg-primary/15 text-primary"
-                      : "border-border bg-background text-muted-foreground"
+                      ? "bg-violet-500/15 dark:bg-violet-400/20 text-foreground font-semibold border border-violet-500/30 shadow-sm"
+                      : "text-foreground hover:bg-muted font-medium"
                   }`}
+                  data-testid={`theme-option-${opt.value}`}
                 >
-                  {opt.icon}
-                </span>
-                <span className="min-w-0">
-                  <span className="block text-sm font-medium text-foreground">{opt.label}</span>
-                  <span className="block text-[11px] text-muted-foreground">{opt.description}</span>
-                </span>
-                {active && (
-                  <svg
-                    className="w-4 h-4 text-primary ml-auto shrink-0"
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                    aria-hidden
+                  <span
+                    className={`flex h-8 w-8 items-center justify-center rounded-lg border shrink-0 transition-colors ${
+                      active
+                        ? "border-violet-500/40 bg-violet-600 text-white shadow-sm"
+                        : "border-border bg-background text-foreground/80"
+                    }`}
                   >
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                  </svg>
-                )}
-              </button>
-            );
-          })}
+                    {opt.icon}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm font-semibold text-foreground">{opt.label}</span>
+                      {active && (
+                        <span className="text-[10px] font-bold text-violet-700 dark:text-violet-200 uppercase tracking-wider">
+                          Active
+                        </span>
+                      )}
+                    </div>
+                    <span className="block text-xs text-foreground/75 dark:text-foreground/70 mt-0.5 leading-snug">
+                      {opt.description}
+                    </span>
+                  </div>
+                  {active && (
+                    <svg
+                      className="w-4 h-4 text-violet-600 dark:text-violet-400 shrink-0 ml-1"
+                      fill="none"
+                      stroke="currentColor"
+                      viewBox="0 0 24 24"
+                      aria-hidden
+                    >
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+                    </svg>
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </div>
       )}
     </div>
@@ -300,17 +387,17 @@ export function ThemePreferencePicker({
 
   return (
     <fieldset className={className} data-testid="theme-preference-picker">
-      <legend className="text-sm font-medium text-foreground mb-3">Theme</legend>
-      <div className="grid gap-2 sm:grid-cols-3">
+      <legend className="text-sm font-semibold text-foreground mb-3">Theme</legend>
+      <div className="grid gap-3 sm:grid-cols-3">
         {OPTIONS.map((opt) => {
           const active = preference === opt.value;
           return (
             <label
               key={opt.value}
-              className={`relative flex cursor-pointer flex-col gap-2 rounded-xl border p-4 transition-colors focus-within:ring-2 focus-within:ring-ring ${
+              className={`relative flex cursor-pointer flex-col gap-2.5 rounded-xl border p-4 transition-all focus-within:ring-2 focus-within:ring-ring ${
                 active
-                  ? "border-primary bg-primary/5 shadow-sm"
-                  : "border-border bg-card hover:border-primary/40 hover:bg-muted/40"
+                  ? "border-2 border-violet-600 dark:border-violet-400 bg-violet-500/10 dark:bg-violet-400/15 shadow-sm"
+                  : "border-border bg-card hover:border-violet-400/50 hover:bg-muted/60"
               }`}
             >
               <input
@@ -321,30 +408,35 @@ export function ThemePreferencePicker({
                 onChange={() => apply(opt.value)}
                 className="sr-only"
               />
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2.5">
                 <span
-                  className={`flex h-9 w-9 items-center justify-center rounded-lg border ${
+                  className={`flex h-9 w-9 items-center justify-center rounded-lg border shrink-0 transition-colors ${
                     active
-                      ? "border-primary/40 bg-primary/15 text-primary"
-                      : "border-border bg-background text-muted-foreground"
+                      ? "border-violet-500/40 bg-violet-600 text-white shadow-sm"
+                      : "border-border bg-background text-foreground/80"
                   }`}
                 >
                   {opt.icon}
                 </span>
-                <span className="font-medium text-foreground text-sm">{opt.label}</span>
+                <span className="font-semibold text-foreground text-sm">{opt.label}</span>
                 {opt.value === "system" && (
-                  <span className="ml-auto text-[10px] uppercase tracking-wide text-muted-foreground font-semibold">
+                  <span className="ml-auto text-[10px] uppercase tracking-wide text-foreground/70 font-bold bg-muted px-1.5 py-0.5 rounded border border-border">
                     Default
+                  </span>
+                )}
+                {active && opt.value !== "system" && (
+                  <span className="ml-auto text-[10px] uppercase tracking-wide text-violet-700 dark:text-violet-300 font-bold bg-violet-500/10 px-1.5 py-0.5 rounded">
+                    Active
                   </span>
                 )}
               </div>
               {showDescriptions && (
-                <p className="text-xs text-muted-foreground leading-relaxed pl-0.5">
+                <p className="text-xs text-foreground/80 dark:text-foreground/75 leading-relaxed pl-0.5">
                   {opt.description}
                 </p>
               )}
               {active && (
-                <span className="absolute top-3 right-3 h-2 w-2 rounded-full bg-primary" aria-hidden />
+                <span className="absolute top-3 right-3 h-2.5 w-2.5 rounded-full bg-violet-600 dark:bg-violet-400 ring-2 ring-background" aria-hidden />
               )}
             </label>
           );

@@ -241,6 +241,11 @@ export async function ensureDefaultBusiness(userId: string): Promise<BusinessSum
         err instanceof Error ? err.message : err
       );
     }
+    // Ensure user is enabled if they have an active business
+    await prisma.user.update({
+      where: { id: userId },
+      data: { isDisabled: false },
+    }).catch(() => undefined);
     return toSummary(biz, existing.role);
   }
 
@@ -283,6 +288,12 @@ export async function ensureDefaultBusiness(userId: string): Promise<BusinessSum
   });
 
   await backfillUserCrmToBusiness(userId, business.id);
+
+  // Ensure owner is enabled if previously left disabled
+  await prisma.user.update({
+    where: { id: userId },
+    data: { isDisabled: false },
+  }).catch(() => undefined);
 
   // Phase 2: attach industry template config (generic unless known slug)
   try {
