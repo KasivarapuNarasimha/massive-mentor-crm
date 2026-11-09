@@ -1476,3 +1476,66 @@ export async function aiFollowupEngineMap(req: AuthenticatedRequest, res: Respon
     res.status(500).json({ success: false, error: "Failed to map recommendations" });
   }
 }
+
+
+/** GET /api/crm/contacts/:id/whatsapp-consent */
+export async function getContactWhatsAppConsentHandler(req: AuthenticatedRequest, res: Response) {
+  try {
+    if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
+    const contactId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const { getContactWhatsAppConsent } = await import("../services/whatsapp-consent.service.js");
+    const data = await getContactWhatsAppConsent(req.user.id, contactId);
+    res.json({ success: true, data });
+  } catch (error: unknown) {
+    const status = error && typeof error === "object" && "status" in error
+      ? Number((error as { status: number }).status) || 500
+      : 500;
+    const message = error instanceof Error ? error.message : "Failed to load WhatsApp consent";
+    res.status(status).json({ success: false, error: message });
+  }
+}
+
+/** POST /api/crm/contacts/:id/whatsapp-consent */
+export async function recordContactWhatsAppConsentHandler(req: AuthenticatedRequest, res: Response) {
+  try {
+    if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
+    const contactId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const { optIn, marketingConsent, source, evidence, timestamp } = req.body || {};
+    const { recordContactWhatsAppConsent } = await import("../services/whatsapp-consent.service.js");
+    const data = await recordContactWhatsAppConsent(req.user.id, contactId, {
+      optIn: Boolean(optIn),
+      marketingConsent: Boolean(marketingConsent),
+      source: String(source || ""),
+      evidence: String(evidence || ""),
+      timestamp: timestamp ? String(timestamp) : undefined,
+    });
+    res.json({ success: true, data });
+  } catch (error: unknown) {
+    const status = error && typeof error === "object" && "status" in error
+      ? Number((error as { status: number }).status) || 500
+      : 500;
+    const message = error instanceof Error ? error.message : "Failed to record WhatsApp consent";
+    res.status(status).json({ success: false, error: message });
+  }
+}
+
+/** POST /api/crm/contacts/:id/whatsapp-consent/opt-out */
+export async function recordContactWhatsAppOptOutHandler(req: AuthenticatedRequest, res: Response) {
+  try {
+    if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
+    const contactId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const { reason, timestamp } = req.body || {};
+    const { recordContactWhatsAppOptOut } = await import("../services/whatsapp-consent.service.js");
+    const data = await recordContactWhatsAppOptOut(req.user.id, contactId, {
+      reason: String(reason || ""),
+      timestamp: timestamp ? String(timestamp) : undefined,
+    });
+    res.json({ success: true, data });
+  } catch (error: unknown) {
+    const status = error && typeof error === "object" && "status" in error
+      ? Number((error as { status: number }).status) || 500
+      : 500;
+    const message = error instanceof Error ? error.message : "Failed to record WhatsApp opt-out";
+    res.status(status).json({ success: false, error: message });
+  }
+}

@@ -539,6 +539,19 @@ export function SendWhatsAppTemplateModal({
             </div>
           )}
 
+          {/* Marketing Consent Warning Banner */}
+          {selectedTemplate?.category === "MARKETING" && consentRecord?.status === "OPTED_IN" && !consentRecord?.marketingConsent && !isOptedOut && (
+            <div className="p-3.5 rounded-xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-300 dark:border-amber-800/60 flex items-start gap-2.5">
+              <IconAlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 mt-0.5 shrink-0" />
+              <div className="text-xs text-amber-900 dark:text-amber-200">
+                <p className="font-semibold">Independent Marketing Consent Required</p>
+                <p className="mt-0.5 leading-relaxed">
+                  This contact has opted in to transactional WhatsApp messages, but affirmative marketing consent is strictly required before sending promotional templates (&quot;{selectedTemplate.name}&quot;).
+                </p>
+              </div>
+            </div>
+          )}
+
           {/* Missing Consent & Affirmative Opt-In Capture Card */}
           {consentRecord?.status === "MISSING_CONSENT" && !isOptedOut && (
             <div className="p-3.5 rounded-xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-300 dark:border-amber-800/60 text-xs space-y-2.5">

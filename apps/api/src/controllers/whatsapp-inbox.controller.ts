@@ -697,9 +697,13 @@ export async function previewLeadTemplate(req: AuthenticatedRequest, res: Respon
           isPhoneValid: phoneInfo.isValid,
           optInStatus: consent.status,
           optInVerified: consent.optInVerified,
+          optInMarketing: consent.marketingConsent ?? false,
           optInSource: consent.optInSource || null,
           optInTimestamp: consent.optInTimestamp || null,
           optInEvidence: consent.optInEvidence || null,
+          optInCapturedBy: consent.capturedBy || null,
+          optInCapturedByUserId: consent.capturedByUserId || null,
+          consentHistory: consent.consentHistory || [],
         },
         consentRecord: consent,
         hasOutstandingInvoice: !!invoiceLookup,
@@ -777,6 +781,7 @@ export async function sendLeadTemplate(req: AuthenticatedRequest, res: Response)
     const agentConsentInput = req.body?.consentEvidence
       ? {
           confirmed: Boolean(req.body.consentEvidence.confirmed),
+          marketingConsent: Boolean(req.body.consentEvidence.marketingConsent),
           source: req.body.consentEvidence.source ? String(req.body.consentEvidence.source) : undefined,
           evidence: req.body.consentEvidence.evidence ? String(req.body.consentEvidence.evidence) : undefined,
         }
@@ -795,21 +800,69 @@ export async function sendLeadTemplate(req: AuthenticatedRequest, res: Response)
       });
     }
 
-    // If agent recorded affirmative consent evidence, persist to lead customFields
+    // If agent recorded affirmative consent evidence during dispatch, persist to lead customFields & append-only history
     if (agentConsentInput?.confirmed && consent.optInVerified && consent.optInEvidence) {
       const currentCf = (contact.customFields || {}) as Record<string, unknown>;
+      const existingHistory = Array.isArray(currentCf.whatsapp_consent_history)
+        ? (currentCf.whatsapp_consent_history as Array<Record<string, unknown>>)
+        : [];
+      const agentUser = await prisma.user.findUnique({
+        where: { id: req.user.id },
+        select: { id: true, name: true, email: true },
+      });
+      const agentName = (agentUser?.name && agentUser.name.trim()) || agentUser?.email || "Agent";
+      const nowIso = consent.optInTimestamp || new Date().toISOString();
+      const isMarketingGranted = Boolean(agentConsentInput.marketingConsent);
+
+      const historyEntry = {
+        id: "csh_" + Date.now().toString(36) + "_" + Math.random().toString(36).substring(2, 7),
+        timestamp: nowIso,
+        action: "OPT_IN",
+        status: "OPTED_IN",
+        marketingConsent: isMarketingGranted,
+        source: consent.optInSource || "agent_recorded_consent",
+        evidence: consent.optInEvidence,
+        capturedByUserId: req.user.id,
+        capturedByName: agentName,
+        capturedByEmail: agentUser?.email,
+      };
+
       await prisma.contact.update({
         where: { id: contact.id },
         data: {
           customFields: {
             ...currentCf,
             whatsapp_opt_in: true,
+            whatsapp_marketing_opt_in: isMarketingGranted,
             whatsapp_opt_in_source: consent.optInSource,
-            whatsapp_opt_in_at: consent.optInTimestamp,
+            whatsapp_opt_in_at: nowIso,
             whatsapp_opt_in_evidence: consent.optInEvidence,
-          },
+            whatsapp_opt_in_captured_by: agentName,
+            whatsapp_opt_in_captured_by_id: req.user.id,
+            whatsapp_opted_out: false,
+            whatsapp_opt_out_at: null,
+            whatsapp_opt_out_reason: null,
+            whatsapp_consent_history: [historyEntry, ...existingHistory],
+          } as object,
         },
       });
+
+      // Log to Lead Activity Timeline
+      const { logActivity } = await import("../services/activity.service.js");
+      void logActivity({
+        userId: req.user.id,
+        businessId,
+        entityType: "contact",
+        entityId: contact.id,
+        action: "whatsapp_consent_recorded",
+        details: {
+          summary: `${agentName} recorded WhatsApp affirmative consent (${isMarketingGranted ? "General + Marketing" : "General Only"}) via ${consent.optInSource}`,
+          source: consent.optInSource,
+          marketingConsent: isMarketingGranted,
+          evidence: consent.optInEvidence,
+          capturedAt: nowIso,
+        },
+      }).catch(() => undefined);
     }
 
     // 3) Strict Meta Approval Enforcement

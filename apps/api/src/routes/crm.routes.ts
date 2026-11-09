@@ -57,6 +57,9 @@ import {
   listLeadAssignmentsHandler,
   getLeadAssignmentHandler,
   moveLeadAssignmentHandler,
+  getContactWhatsAppConsentHandler,
+  recordContactWhatsAppConsentHandler,
+  recordContactWhatsAppOptOutHandler,
 } from "../controllers/crm.controller.js";
 import { requireAuth, requireRole } from "../middleware/auth.js";
 import { requireAiQuota } from "../middleware/aiQuota.js";
@@ -87,6 +90,9 @@ router.post("/contacts", requireAuth, createContactHandler);
 router.get("/contacts/:id/history", requireAuth, contactHistoryHandler);
 router.get("/contacts/:id", requireAuth, getContact);
 router.put("/contacts/:id", requireAuth, updateContactHandler);
+router.get("/contacts/:id/whatsapp-consent", requireAuth, getContactWhatsAppConsentHandler);
+router.post("/contacts/:id/whatsapp-consent", requireAuth, recordContactWhatsAppConsentHandler);
+router.post("/contacts/:id/whatsapp-consent/opt-out", requireAuth, recordContactWhatsAppOptOutHandler);
 router.delete(
   "/contacts/:id",
   requireAuth,

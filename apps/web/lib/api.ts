@@ -2176,6 +2176,90 @@ async waListTemplates(token?: string | null) {
     }>("/whatsapp/templates/send-to-lead", body, token);
   }
 
+  /** WhatsApp Consent Profile & History — GET /api/crm/contacts/:id/whatsapp-consent */
+  async getContactWhatsAppConsent(contactId: string, token?: string | null) {
+    return this.get<{
+      contact: {
+        id: string;
+        name: string;
+        phone: string | null;
+        whatsapp: string | null;
+        company: string | null;
+        email: string | null;
+        normalizedPhone: string | null;
+        e164Phone: string | null;
+        isPhoneValid: boolean;
+      };
+      consent: {
+        status: "OPTED_IN" | "OPTED_OUT" | "MISSING_CONSENT";
+        optIn: boolean;
+        marketingConsent: boolean;
+        source: string | null;
+        timestamp: string | null;
+        evidence: string | null;
+        capturedBy: string | null;
+        capturedByUserId: string | null;
+      };
+      optOut: {
+        optedOut: boolean;
+        timestamp: string | null;
+        reason: string | null;
+        capturedBy: string | null;
+        capturedByUserId: string | null;
+      };
+      history: Array<{
+        id: string;
+        timestamp: string;
+        action: string;
+        status: string;
+        marketingConsent: boolean;
+        source: string;
+        evidence: string;
+        reason?: string;
+        capturedByUserId: string;
+        capturedByName: string;
+        capturedByEmail?: string;
+      }>;
+    }>(`/crm/contacts/${contactId}/whatsapp-consent`, token);
+  }
+
+  /** Record WhatsApp Consent — POST /api/crm/contacts/:id/whatsapp-consent */
+  async recordContactWhatsAppConsent(
+    contactId: string,
+    body: {
+      optIn: boolean;
+      marketingConsent?: boolean;
+      source: string;
+      evidence: string;
+      timestamp?: string;
+    },
+    token?: string | null
+  ) {
+    return this.post<{
+      contact: Record<string, unknown>;
+      consent: Record<string, unknown>;
+      optOut: Record<string, unknown>;
+      history: Array<Record<string, unknown>>;
+    }>(`/crm/contacts/${contactId}/whatsapp-consent`, body, token);
+  }
+
+  /** Record WhatsApp Opt-Out — POST /api/crm/contacts/:id/whatsapp-consent/opt-out */
+  async recordContactWhatsAppOptOut(
+    contactId: string,
+    body: {
+      reason: string;
+      timestamp?: string;
+    },
+    token?: string | null
+  ) {
+    return this.post<{
+      contact: Record<string, unknown>;
+      consent: Record<string, unknown>;
+      optOut: Record<string, unknown>;
+      history: Array<Record<string, unknown>>;
+    }>(`/crm/contacts/${contactId}/whatsapp-consent/opt-out`, body, token);
+  }
+
   /** Compose + send email to lead(s) via platform SMTP — POST /api/leads/send-email */
   async sendLeadEmail(
     body: {

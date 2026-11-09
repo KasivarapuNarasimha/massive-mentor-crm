@@ -38,6 +38,7 @@ describe("Lead to WhatsApp Template Integration & Variable Resolver (Final Corre
     nextFollowUp: new Date("2026-11-15T11:30:00Z"),
     customFields: {
       whatsapp_opt_in: true,
+      whatsapp_marketing_opt_in: true,
       whatsapp_opt_in_source: "web_inquiry_form",
       whatsapp_opt_in_at: "2026-11-09T10:00:00.000Z",
       whatsapp_opt_in_evidence: "Lead checked WhatsApp consent box on web inquiry form",
@@ -290,6 +291,7 @@ describe("Lead to WhatsApp Template Integration & Variable Resolver (Final Corre
     const resWithEvidence = evaluateWhatsAppConsent(leadWithoutConsent, "follow_up_reminder", {
       agentExplicitConsentConfirmation: {
         confirmed: true,
+        marketingConsent: true,
         source: "crm_phone_call",
         evidence: "Customer verbally consented to follow-up over recorded call at 10:15 AM",
       },

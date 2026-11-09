@@ -321,15 +321,33 @@ export function resolveTemplateVariablesForLead(
 
 export type WhatsAppConsentStatus = "OPTED_IN" | "OPTED_OUT" | "MISSING_CONSENT";
 
+export interface WhatsAppConsentHistoryEntry {
+  id: string;
+  timestamp: string;
+  action: "OPT_IN" | "OPT_OUT" | "CONSENT_UPDATED";
+  status: "OPTED_IN" | "OPTED_OUT";
+  marketingConsent: boolean;
+  source: string;
+  evidence: string;
+  reason?: string;
+  capturedByUserId: string;
+  capturedByName: string;
+  capturedByEmail?: string;
+}
+
 export interface WhatsAppConsentRecord {
   status: WhatsAppConsentStatus;
   isAllowedToSend: boolean;
   optInVerified: boolean;
+  marketingConsent?: boolean;
   optInSource?: string | null;
   optInTimestamp?: string | null;
   optInEvidence?: string | null;
+  capturedBy?: string | null;
+  capturedByUserId?: string | null;
   rejectionReason?: string | null;
   templateCategory: "UTILITY" | "MARKETING";
+  consentHistory?: WhatsAppConsentHistoryEntry[];
 }
 
 const TEMPLATE_CATEGORIES: Record<string, "UTILITY" | "MARKETING"> = {
@@ -348,6 +366,7 @@ export function evaluateWhatsAppConsent(
     isCustomerWindowActive?: boolean;
     agentExplicitConsentConfirmation?: {
       confirmed: boolean;
+      marketingConsent?: boolean;
       source?: string;
       evidence?: string;
     };
@@ -355,14 +374,17 @@ export function evaluateWhatsAppConsent(
 ): WhatsAppConsentRecord {
   const category: "UTILITY" | "MARKETING" = TEMPLATE_CATEGORIES[templateName] || "UTILITY";
   const cf = (contact.customFields as Record<string, unknown> | null | undefined) || {};
+  const history = Array.isArray(cf.whatsapp_consent_history)
+    ? (cf.whatsapp_consent_history as WhatsAppConsentHistoryEntry[])
+    : [];
 
   // 1. Check for Opt-Out
   const isOptedOut =
+    cf.whatsapp_opted_out === true ||
     cf.whatsapp_opt_in === false ||
     cf.whatsappOptIn === false ||
     cf.opt_in === "no" ||
     cf.opt_in === false ||
-    cf.whatsapp_opted_out === true ||
     String(cf.whatsapp_consent || "").toLowerCase() === "opt_out" ||
     String(cf.whatsapp_consent || "").toLowerCase() === "revoked";
 
@@ -371,8 +393,10 @@ export function evaluateWhatsAppConsent(
       status: "OPTED_OUT",
       isAllowedToSend: false,
       optInVerified: false,
+      marketingConsent: false,
       templateCategory: category,
       rejectionReason: "Contact has explicitly opted out of WhatsApp messages. Further communications are prohibited.",
+      consentHistory: history,
     };
   }
 
@@ -405,15 +429,43 @@ export function evaluateWhatsAppConsent(
       cf.opt_in_evidence ||
       "Explicit affirmative WhatsApp opt-in recorded on lead profile"
     );
+    const capturedBy = cf.whatsapp_opt_in_captured_by ? String(cf.whatsapp_opt_in_captured_by) : null;
+    const capturedByUserId = cf.whatsapp_opt_in_captured_by_id ? String(cf.whatsapp_opt_in_captured_by_id) : null;
+
+    const hasMarketingConsent =
+      cf.whatsapp_marketing_opt_in === true ||
+      cf.marketing_opt_in === true ||
+      cf.whatsappMarketingOptIn === true;
+
+    if (category === "MARKETING" && !hasMarketingConsent) {
+      return {
+        status: "OPTED_IN",
+        isAllowedToSend: false,
+        optInVerified: true,
+        marketingConsent: false,
+        optInSource: source,
+        optInTimestamp: timestamp,
+        optInEvidence: evidence,
+        capturedBy,
+        capturedByUserId,
+        templateCategory: "MARKETING",
+        rejectionReason: `Recipient has general WhatsApp opt-in, but affirmative marketing consent is strictly required for marketing template "${templateName}".`,
+        consentHistory: history,
+      };
+    }
 
     return {
       status: "OPTED_IN",
       isAllowedToSend: true,
       optInVerified: true,
+      marketingConsent: Boolean(hasMarketingConsent),
       optInSource: source,
       optInTimestamp: timestamp,
       optInEvidence: evidence,
+      capturedBy,
+      capturedByUserId,
       templateCategory: category,
+      consentHistory: history,
     };
   }
 
@@ -422,14 +474,33 @@ export function evaluateWhatsAppConsent(
     options?.agentExplicitConsentConfirmation?.confirmed &&
     Boolean(options.agentExplicitConsentConfirmation.evidence?.trim())
   ) {
+    const agentMarketing = Boolean(options.agentExplicitConsentConfirmation.marketingConsent);
+
+    if (category === "MARKETING" && !agentMarketing) {
+      return {
+        status: "OPTED_IN",
+        isAllowedToSend: false,
+        optInVerified: true,
+        marketingConsent: false,
+        optInSource: options.agentExplicitConsentConfirmation.source || "agent_recorded_consent",
+        optInTimestamp: new Date().toISOString(),
+        optInEvidence: options.agentExplicitConsentConfirmation.evidence,
+        templateCategory: "MARKETING",
+        rejectionReason: `Marketing template "${templateName}" requires explicit affirmative marketing consent. General opt-in alone is not sufficient.`,
+        consentHistory: history,
+      };
+    }
+
     return {
       status: "OPTED_IN",
       isAllowedToSend: true,
       optInVerified: true,
+      marketingConsent: agentMarketing,
       optInSource: options.agentExplicitConsentConfirmation.source || "agent_recorded_consent",
       optInTimestamp: new Date().toISOString(),
       optInEvidence: options.agentExplicitConsentConfirmation.evidence,
       templateCategory: category,
+      consentHistory: history,
     };
   }
 
@@ -442,8 +513,10 @@ export function evaluateWhatsAppConsent(
       status: "MISSING_CONSENT",
       isAllowedToSend: false,
       optInVerified: false,
+      marketingConsent: false,
       templateCategory: "MARKETING",
       rejectionReason: `Marketing template "${templateName}" requires explicit affirmative WhatsApp opt-in. Missing consent cannot be treated as opt-in.`,
+      consentHistory: history,
     };
   }
 
@@ -452,8 +525,10 @@ export function evaluateWhatsAppConsent(
       status: "MISSING_CONSENT",
       isAllowedToSend: false,
       optInVerified: false,
+      marketingConsent: false,
       templateCategory: "UTILITY",
       rejectionReason: `Business-initiated WhatsApp template outside 24-hour service window requires explicit affirmative opt-in. Missing consent cannot be treated as opt-in.`,
+      consentHistory: history,
     };
   }
 
@@ -461,6 +536,8 @@ export function evaluateWhatsAppConsent(
     status: "MISSING_CONSENT",
     isAllowedToSend: true,
     optInVerified: false,
+    marketingConsent: false,
     templateCategory: "UTILITY",
+    consentHistory: history,
   };
 }
