@@ -167,7 +167,8 @@ export function SendWhatsAppTemplateModal({
   const [optInStatus, setOptInStatus] = useState<"OPTED_IN" | "OPTED_OUT" | "MISSING_CONSENT">("MISSING_CONSENT");
   const [consentRecord, setConsentRecord] = useState<WhatsAppConsentRecord | null>(null);
   const [manualConsentConfirmed, setManualConsentConfirmed] = useState(false);
-  const [manualConsentSource, setManualConsentSource] = useState("web_inquiry_form");
+  const [manualConsentSource, setManualConsentSource] = useState("inbound_whatsapp");
+  const [manualMarketingConsent, setManualMarketingConsent] = useState(false);
   const [manualConsentEvidence, setManualConsentEvidence] = useState("");
   const [invoiceDetails, setInvoiceDetails] = useState<InvoiceLookupData | null>(null);
   const [hasOutstandingInvoice, setHasOutstandingInvoice] = useState(false);
@@ -247,7 +248,12 @@ export function SendWhatsAppTemplateModal({
     const evaluated = evaluateWhatsAppConsent(contact, name, {
       isCustomerWindowActive: isWindowOpen,
       agentExplicitConsentConfirmation: manualConsentConfirmed && manualConsentEvidence
-        ? { confirmed: true, source: manualConsentSource, evidence: manualConsentEvidence }
+        ? {
+            confirmed: true,
+            marketingConsent: manualMarketingConsent,
+            source: manualConsentSource,
+            evidence: manualConsentEvidence,
+          }
         : undefined,
     });
     setConsentRecord(evaluated);
@@ -304,10 +310,40 @@ export function SendWhatsAppTemplateModal({
     [contact.whatsapp, contact.phone]
   );
 
+  // Dynamic re-evaluation of consent when agent toggles manual certification or marketing consent
+  useEffect(() => {
+    if (selectedTemplateName && contact.id) {
+      const evaluated = evaluateWhatsAppConsent(contact, selectedTemplateName, {
+        isCustomerWindowActive: isWindowOpen,
+        agentExplicitConsentConfirmation:
+          manualConsentConfirmed && manualConsentEvidence.trim().length > 3
+            ? {
+                confirmed: true,
+                marketingConsent: manualMarketingConsent,
+                source: manualConsentSource,
+                evidence: manualConsentEvidence.trim(),
+              }
+            : undefined,
+      });
+      setConsentRecord(evaluated);
+      setOptInStatus(evaluated.status);
+    }
+  }, [
+    contact,
+    selectedTemplateName,
+    isWindowOpen,
+    manualConsentConfirmed,
+    manualConsentSource,
+    manualConsentEvidence,
+    manualMarketingConsent,
+  ]);
+
   // Consent & Compliance Resolution
   const isConsentAllowed = Boolean(
     consentRecord?.isAllowedToSend ||
-    (manualConsentConfirmed && manualConsentEvidence.trim().length > 3)
+    (manualConsentConfirmed &&
+      manualConsentEvidence.trim().length > 3 &&
+      (selectedTemplate?.category !== "MARKETING" || manualMarketingConsent))
   );
   const isOptedOut = optInStatus === "OPTED_OUT" || consentRecord?.status === "OPTED_OUT";
   const isPhoneValid = phoneInfo.isValid;
@@ -363,7 +399,8 @@ export function SendWhatsAppTemplateModal({
             manualConsentConfirmed && manualConsentEvidence.trim()
               ? {
                   confirmed: true,
-                  source: manualConsentSource || "crm_agent_recorded_opt_in",
+                  marketingConsent: manualMarketingConsent,
+                  source: manualConsentSource || "inbound_whatsapp",
                   evidence: manualConsentEvidence.trim(),
                 }
               : undefined,
@@ -592,9 +629,20 @@ export function SendWhatsAppTemplateModal({
                     </label>
                     <select
                       value={manualConsentSource}
-                      onChange={(e) => setManualConsentSource(e.target.value)}
+                      onChange={(e) => {
+                        const src = e.target.value;
+                        setManualConsentSource(src);
+                        if (src === "inbound_whatsapp" && !manualConsentEvidence.trim()) {
+                          setManualConsentEvidence(
+                            lastInboundAt
+                              ? `Customer initiated WhatsApp enquiry on ${new Date(lastInboundAt).toLocaleString()}`
+                              : "Customer initiated WhatsApp message requesting information"
+                          );
+                        }
+                      }}
                       className="w-full text-xs px-2 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-200"
                     >
+                      <option value="inbound_whatsapp">Inbound WhatsApp Message</option>
                       <option value="web_inquiry_form">Web Inquiry Form Checkbox</option>
                       <option value="lead_capture_form">Lead Capture / Registration</option>
                       <option value="direct_phone_consent">Direct Phone / Verbal Opt-In</option>
@@ -609,9 +657,35 @@ export function SendWhatsAppTemplateModal({
                       type="text"
                       value={manualConsentEvidence}
                       onChange={(e) => setManualConsentEvidence(e.target.value)}
-                      placeholder="e.g. Lead signed opt-in form on 2026-11-09"
+                      placeholder={
+                        manualConsentSource === "inbound_whatsapp"
+                          ? (lastInboundAt
+                              ? `Inbound WhatsApp msg on ${new Date(lastInboundAt).toLocaleDateString()}: 'Customer requested details'`
+                              : "e.g. Inbound message received: 'Please send course brochure'")
+                          : "e.g. Lead signed opt-in form on 2026-11-09"
+                      }
                       className="w-full text-xs px-2 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-emerald-500"
                     />
+                  </div>
+
+                  {/* Independent Marketing Consent Checkbox */}
+                  <div className="sm:col-span-2 pt-1">
+                    <label className="flex items-start gap-2 cursor-pointer bg-white dark:bg-slate-900 p-2 rounded-md border border-slate-200 dark:border-slate-700 text-xs">
+                      <input
+                        type="checkbox"
+                        checked={manualMarketingConsent}
+                        onChange={(e) => setManualMarketingConsent(e.target.checked)}
+                        className="mt-0.5 rounded border-slate-300 dark:border-slate-600 text-emerald-600 focus:ring-emerald-500"
+                      />
+                      <div className="text-slate-700 dark:text-slate-300 text-[11px] leading-tight">
+                        <span className="font-semibold text-slate-900 dark:text-white">
+                          Grant Promotional / Marketing WhatsApp Consent
+                        </span>
+                        <p className="text-[10px] text-slate-500 mt-0.5">
+                          Customer explicitly agreed to receive marketing broadcasts, special offers, and promotional brochures in addition to transactional updates.
+                        </p>
+                      </div>
+                    </label>
                   </div>
                 </div>
               )}

@@ -26,6 +26,7 @@ export interface RecordConsentInput {
   source: string;
   evidence: string;
   timestamp?: string;
+  inboundRef?: string;
 }
 
 export interface RecordOptOutInput {
@@ -52,6 +53,7 @@ export interface ContactWhatsAppConsentDetails {
     source: string | null;
     timestamp: string | null;
     evidence: string | null;
+    inboundRef?: string | null;
     capturedBy: string | null;
     capturedByUserId: string | null;
   };
@@ -118,6 +120,7 @@ export async function getContactWhatsAppConsent(
       source: cf.whatsapp_opt_in_source ? String(cf.whatsapp_opt_in_source) : null,
       timestamp: cf.whatsapp_opt_in_at ? String(cf.whatsapp_opt_in_at) : null,
       evidence: cf.whatsapp_opt_in_evidence ? String(cf.whatsapp_opt_in_evidence) : null,
+      inboundRef: cf.whatsapp_opt_in_inbound_ref ? String(cf.whatsapp_opt_in_inbound_ref) : null,
       capturedBy: cf.whatsapp_opt_in_captured_by ? String(cf.whatsapp_opt_in_captured_by) : null,
       capturedByUserId: cf.whatsapp_opt_in_captured_by_id ? String(cf.whatsapp_opt_in_captured_by_id) : null,
     },
@@ -179,6 +182,7 @@ export async function recordContactWhatsAppConsent(
     : new Date().toISOString();
 
   const isMarketing = Boolean(input.marketingConsent);
+  const inboundRef = input.inboundRef ? input.inboundRef.trim() : undefined;
 
   const newEntry: WhatsAppConsentHistoryEntry = {
     id: "csh_" + Date.now().toString(36) + "_" + Math.random().toString(36).substring(2, 7),
@@ -188,6 +192,7 @@ export async function recordContactWhatsAppConsent(
     marketingConsent: isMarketing,
     source: input.source.trim(),
     evidence: input.evidence.trim(),
+    inboundMessageRef: inboundRef || null,
     capturedByUserId: userId,
     capturedByName: agentName,
     capturedByEmail: agent?.email,
@@ -212,6 +217,7 @@ export async function recordContactWhatsAppConsent(
       whatsapp_opt_in_source: input.source.trim(),
       whatsapp_opt_in_at: nowIso,
       whatsapp_opt_in_evidence: input.evidence.trim(),
+      whatsapp_opt_in_inbound_ref: inboundRef || (freshCf.whatsapp_opt_in_inbound_ref as string || null),
       whatsapp_opt_in_captured_by: agentName,
       whatsapp_opt_in_captured_by_id: userId,
       whatsapp_opted_out: false,

@@ -814,14 +814,35 @@ export async function sendLeadTemplate(req: AuthenticatedRequest, res: Response)
       const nowIso = consent.optInTimestamp || new Date().toISOString();
       const isMarketingGranted = Boolean(agentConsentInput.marketingConsent);
 
+      // Preserve inbound WhatsApp message reference and timestamp if available
+      let inboundRef: string | null = null;
+      let effectiveTimestamp = nowIso;
+      if (agentConsentInput.source === "inbound_whatsapp" && convForWindow) {
+        if (convForWindow.lastInboundAt) {
+          effectiveTimestamp = new Date(convForWindow.lastInboundAt).toISOString();
+        }
+        const lastInboundMsg = await prisma.whatsAppMessage.findFirst({
+          where: {
+            conversationId: convForWindow.id,
+            direction: "inbound",
+          },
+          orderBy: { createdAt: "desc" },
+          select: { id: true, waMessageId: true },
+        });
+        if (lastInboundMsg) {
+          inboundRef = lastInboundMsg.waMessageId || lastInboundMsg.id;
+        }
+      }
+
       const historyEntry = {
         id: "csh_" + Date.now().toString(36) + "_" + Math.random().toString(36).substring(2, 7),
-        timestamp: nowIso,
+        timestamp: effectiveTimestamp,
         action: "OPT_IN",
         status: "OPTED_IN",
         marketingConsent: isMarketingGranted,
-        source: consent.optInSource || "agent_recorded_consent",
+        source: consent.optInSource || agentConsentInput.source || "inbound_whatsapp",
         evidence: consent.optInEvidence,
+        inboundMessageRef: inboundRef || null,
         capturedByUserId: req.user.id,
         capturedByName: agentName,
         capturedByEmail: agentUser?.email,
@@ -834,9 +855,10 @@ export async function sendLeadTemplate(req: AuthenticatedRequest, res: Response)
             ...currentCf,
             whatsapp_opt_in: true,
             whatsapp_marketing_opt_in: isMarketingGranted,
-            whatsapp_opt_in_source: consent.optInSource,
-            whatsapp_opt_in_at: nowIso,
+            whatsapp_opt_in_source: consent.optInSource || agentConsentInput.source || "inbound_whatsapp",
+            whatsapp_opt_in_at: effectiveTimestamp,
             whatsapp_opt_in_evidence: consent.optInEvidence,
+            whatsapp_opt_in_inbound_ref: inboundRef || null,
             whatsapp_opt_in_captured_by: agentName,
             whatsapp_opt_in_captured_by_id: req.user.id,
             whatsapp_opted_out: false,

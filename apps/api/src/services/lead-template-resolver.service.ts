@@ -417,6 +417,7 @@ export interface WhatsAppConsentHistoryEntry {
   marketingConsent: boolean;
   source: string;
   evidence: string;
+  inboundMessageRef?: string | null;
   reason?: string;
   capturedByUserId: string;
   capturedByName: string;

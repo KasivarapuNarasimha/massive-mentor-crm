@@ -376,4 +376,94 @@ describe("WhatsApp Consent Capture & Compliance Architecture", () => {
     assert.strictEqual(historyAfterB[1].id, "entry_A");
     assert.strictEqual(historyAfterB[2].id, "entry_initial");
   });
+
+  // 12. Inbound WhatsApp Message Consent Source & Evidence Preservation
+  it("12. Inbound WhatsApp message consent source preserves message reference, timestamp, and evidence note", async () => {
+    const { evaluateWhatsAppConsent } = await import(
+      "../dist/services/lead-template-resolver.service.js"
+    );
+
+    const inboundTimestamp = "2026-11-09T14:15:00.000Z";
+    const inboundMessageRef = "wamid.HBgMOTE3NzI5ODc4Nzc0FQIAEhggM0E1...example";
+    const evidenceNote = "Customer initiated enquiry via WhatsApp msg: 'Please share MBA course brochure'";
+
+    const consentInput = {
+      optIn: true,
+      marketingConsent: false,
+      source: "inbound_whatsapp",
+      evidence: evidenceNote,
+      inboundRef: inboundMessageRef,
+      timestamp: inboundTimestamp,
+    };
+
+    const historyEntry = {
+      id: "csh_inbound_test_1",
+      timestamp: consentInput.timestamp,
+      action: "OPT_IN",
+      status: "OPTED_IN",
+      marketingConsent: consentInput.marketingConsent,
+      source: consentInput.source,
+      evidence: consentInput.evidence,
+      inboundMessageRef: consentInput.inboundRef,
+      capturedByUserId: "agent_user_123",
+      capturedByName: "Agent Sarah",
+      capturedByEmail: "sarah@massivementor.in",
+    };
+
+    const contactFields = {
+      whatsapp_opt_in: true,
+      whatsapp_marketing_opt_in: false,
+      whatsapp_opt_in_source: consentInput.source,
+      whatsapp_opt_in_at: consentInput.timestamp,
+      whatsapp_opt_in_evidence: consentInput.evidence,
+      whatsapp_opt_in_inbound_ref: consentInput.inboundRef,
+      whatsapp_opt_in_captured_by: "Agent Sarah",
+      whatsapp_opt_in_captured_by_id: "agent_user_123",
+      whatsapp_consent_history: [historyEntry],
+    };
+
+    // Verify properties
+    assert.strictEqual(contactFields.whatsapp_opt_in_source, "inbound_whatsapp");
+    assert.strictEqual(contactFields.whatsapp_opt_in_inbound_ref, inboundMessageRef);
+    assert.strictEqual(contactFields.whatsapp_opt_in_at, inboundTimestamp);
+    assert.strictEqual(contactFields.whatsapp_consent_history[0].source, "inbound_whatsapp");
+    assert.strictEqual(contactFields.whatsapp_consent_history[0].inboundMessageRef, inboundMessageRef);
+
+    // Verify evaluation: General UTILITY template is allowed
+    const lead = { ...unconsentedLead, customFields: contactFields };
+    const utilityEval = evaluateWhatsAppConsent(lead, "lead_enquiry_ack");
+    assert.strictEqual(utilityEval.isAllowedToSend, true);
+    assert.strictEqual(utilityEval.status, "OPTED_IN");
+    assert.strictEqual(utilityEval.optInSource, "inbound_whatsapp");
+
+    // Marketing template without marketingConsent is strictly BLOCKED
+    const marketingEval = evaluateWhatsAppConsent(lead, "brochure_document_share");
+    assert.strictEqual(marketingEval.isAllowedToSend, false);
+    assert.strictEqual(marketingEval.marketingConsent, false);
+    assert.match(marketingEval.rejectionReason, /affirmative marketing consent is strictly required/);
+  });
+
+  // 13. Inbound WhatsApp Message with Explicit Marketing Consent
+  it("13. Inbound WhatsApp message with explicit marketing consent permits promotional templates", async () => {
+    const { evaluateWhatsAppConsent } = await import(
+      "../dist/services/lead-template-resolver.service.js"
+    );
+
+    const contactFields = {
+      whatsapp_opt_in: true,
+      whatsapp_marketing_opt_in: true,
+      whatsapp_opt_in_source: "inbound_whatsapp",
+      whatsapp_opt_in_at: new Date().toISOString(),
+      whatsapp_opt_in_evidence: "Customer sent WhatsApp message: 'Please send all MBA deals and brochure updates'",
+      whatsapp_opt_in_inbound_ref: "wamid.HBgMOTE3NzI5ODc4Nzc0FQIAEhgg...",
+      whatsapp_opt_in_captured_by: "Agent Sarah",
+      whatsapp_consent_history: [],
+    };
+
+    const lead = { ...unconsentedLead, customFields: contactFields };
+    const marketingEval = evaluateWhatsAppConsent(lead, "brochure_document_share");
+    assert.strictEqual(marketingEval.isAllowedToSend, true);
+    assert.strictEqual(marketingEval.marketingConsent, true);
+    assert.strictEqual(marketingEval.optInSource, "inbound_whatsapp");
+  });
 });

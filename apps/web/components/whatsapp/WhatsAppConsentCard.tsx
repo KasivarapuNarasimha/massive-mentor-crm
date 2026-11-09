@@ -36,6 +36,7 @@ export interface WhatsAppConsentData {
     source: string | null;
     timestamp: string | null;
     evidence: string | null;
+    inboundRef?: string | null;
     capturedBy: string | null;
     capturedByUserId: string | null;
   };
@@ -345,6 +346,15 @@ export function WhatsAppConsentCard({
                 <div className="text-[11px] text-foreground bg-background p-2 rounded border border-border/80">
                   <span className="text-muted-foreground font-medium">Evidence / Note: </span>
                   {data.consent.evidence}
+                </div>
+              )}
+
+              {data.consent.inboundRef && (
+                <div className="text-[10.5px] text-muted-foreground flex items-center gap-1 font-mono pt-0.5">
+                  <span>Inbound Message Ref:</span>
+                  <span className="text-foreground bg-muted/60 px-1.5 py-0.5 rounded text-[10px]">
+                    {data.consent.inboundRef}
+                  </span>
                 </div>
               )}
 

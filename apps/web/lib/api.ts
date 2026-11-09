@@ -2160,6 +2160,7 @@ async waListTemplates(token?: string | null) {
       };
       consentEvidence?: {
         confirmed: boolean;
+        marketingConsent?: boolean;
         source?: string;
         evidence?: string;
       };

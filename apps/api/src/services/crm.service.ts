@@ -498,6 +498,7 @@ export async function updateContact(
     "whatsapp_opt_in_source",
     "whatsapp_opt_in_at",
     "whatsapp_opt_in_evidence",
+    "whatsapp_opt_in_inbound_ref",
     "whatsapp_opt_in_captured_by",
     "whatsapp_opt_in_captured_by_id",
     "whatsapp_consent_history",
