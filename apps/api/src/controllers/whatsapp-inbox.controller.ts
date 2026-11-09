@@ -528,3 +528,21 @@ export async function previewTemplate(req: AuthenticatedRequest, res: Response) 
     res.status(errStatus(message)).json({ success: false, error: message });
   }
 }
+
+export async function submitTemplate(req: AuthenticatedRequest, res: Response) {
+  try {
+    if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
+    const { submitTemplateToMeta } = await import("../services/whatsapp-template.service.js");
+    const name = String(req.body?.name || req.body?.templateName || "");
+    const confirmed = req.body?.confirmed === true;
+    const customHeaderHandle = req.body?.customHeaderHandle ? String(req.body.customHeaderHandle) : undefined;
+    const data = await submitTemplateToMeta(req.user.id, name, confirmed, customHeaderHandle);
+    if (!data.ok) {
+      return res.status(400).json({ success: false, error: data.error, data });
+    }
+    res.json({ success: true, data });
+  } catch (e: unknown) {
+    const message = e instanceof Error ? e.message : "Failed to submit template to Meta";
+    res.status(errStatus(message)).json({ success: false, error: message });
+  }
+}

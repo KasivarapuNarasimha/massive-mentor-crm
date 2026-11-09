@@ -182,10 +182,17 @@ test("Scenario 5: All 6 required template drafts are compliant with Meta standar
     assert.ok(tmpl, `Template ${expectedName} must be present`);
     assert.match(tmpl.name, /^[a-z0-9_]+$/, `Name ${tmpl.name} must be lowercase alphanumeric with underscores`);
     assert.ok(["UTILITY", "MARKETING"].includes(tmpl.category), `Category ${tmpl.category} must be UTILITY or MARKETING`);
-    assert.equal(tmpl.language, "en", "Language must be en");
+    assert.ok(["en", "en_US"].includes(tmpl.language), "Language must be en or en_US");
     assert.ok(tmpl.bodyText.length > 10, "Body text must be substantial");
     assert.ok(tmpl.variables.length > 0, "Variables must be defined");
     assert.ok(tmpl.components.length >= 2, "Components must include at least HEADER/BODY and FOOTER");
+
+    // Meta Compliance: Cannot mix QUICK_REPLY and CTA buttons in the same template
+    if (tmpl.buttons && tmpl.buttons.length > 1) {
+      const hasQuickReply = tmpl.buttons.some((b) => b.type === "QUICK_REPLY");
+      const hasCta = tmpl.buttons.some((b) => ["URL", "PHONE_NUMBER"].includes(b.type));
+      assert.ok(!(hasQuickReply && hasCta), `Template ${tmpl.name} cannot mix QUICK_REPLY and CTA buttons`);
+    }
   });
 
   // Specifically check brochure_document_share for DOCUMENT header

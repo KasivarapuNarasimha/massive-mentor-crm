@@ -36,6 +36,7 @@ import {
   listTemplates,
   getCatalogTemplates,
   previewTemplate,
+  submitTemplate,
 } from "../controllers/whatsapp-inbox.controller.js";
 
 const router: Router = Router();
@@ -54,6 +55,7 @@ router.post("/broadcasts", createBroadcast);
 router.get("/templates", listTemplates);
 router.get("/templates/catalog", getCatalogTemplates);
 router.post("/templates/preview", previewTemplate);
+router.post("/templates/submit", submitTemplate);
 
 router.get("/conversations", listConversations);
 router.post("/conversations/open", openForContact);

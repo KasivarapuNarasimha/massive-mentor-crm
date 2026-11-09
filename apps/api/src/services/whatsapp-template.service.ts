@@ -55,7 +55,7 @@ export const STANDARD_TEMPLATES: StandardTemplateDefinition[] = [
   {
     name: "appointment_confirmation",
     category: "UTILITY",
-    language: "en",
+    language: "en_US",
     headerType: "TEXT",
     headerText: "Appointment Confirmed",
     bodyText:
@@ -100,8 +100,8 @@ export const STANDARD_TEMPLATES: StandardTemplateDefinition[] = [
   },
   {
     name: "follow_up_reminder",
-    category: "UTILITY",
-    language: "en",
+    category: "MARKETING",
+    language: "en_US",
     headerType: "TEXT",
     headerText: "Follow-up Reminder",
     bodyText:
@@ -146,7 +146,7 @@ export const STANDARD_TEMPLATES: StandardTemplateDefinition[] = [
   {
     name: "lead_enquiry_ack",
     category: "UTILITY",
-    language: "en",
+    language: "en_US",
     headerType: "TEXT",
     headerText: "Welcome to Massive Mentor",
     bodyText:
@@ -154,8 +154,8 @@ export const STANDARD_TEMPLATES: StandardTemplateDefinition[] = [
     footerText: "Massive Mentor Support",
     description: "Instant acknowledgement when a lead submits an inquiry.",
     buttons: [
-      { type: "URL", text: "Visit Website", url: "https://massivementor.in" },
       { type: "QUICK_REPLY", text: "Talk to an Agent" },
+      { type: "QUICK_REPLY", text: "Request Callback" },
     ],
     variables: [
       { param: "{{1}}", name: "Customer Name", sample: "Suresh Kumar" },
@@ -181,8 +181,8 @@ export const STANDARD_TEMPLATES: StandardTemplateDefinition[] = [
       {
         type: "BUTTONS",
         buttons: [
-          { type: "URL", text: "Visit Website", url: "https://massivementor.in" },
           { type: "QUICK_REPLY", text: "Talk to an Agent" },
+          { type: "QUICK_REPLY", text: "Request Callback" },
         ],
       },
     ],
@@ -190,7 +190,7 @@ export const STANDARD_TEMPLATES: StandardTemplateDefinition[] = [
   {
     name: "brochure_document_share",
     category: "MARKETING",
-    language: "en",
+    language: "en_US",
     headerType: "DOCUMENT",
     bodyText:
       "Hello {{1}}, please find attached the brochure and product details for {{2}} from Massive Mentor. Feel free to review the document and let us know if you have any questions.",
@@ -236,7 +236,7 @@ export const STANDARD_TEMPLATES: StandardTemplateDefinition[] = [
   {
     name: "payment_reminder",
     category: "UTILITY",
-    language: "en",
+    language: "en_US",
     headerType: "TEXT",
     headerText: "Payment Reminder",
     bodyText:
@@ -245,7 +245,6 @@ export const STANDARD_TEMPLATES: StandardTemplateDefinition[] = [
     description: "Reminds clients of pending invoice amount and due date with secure pay link.",
     buttons: [
       { type: "URL", text: "Pay Now", url: "https://crm.massivementor.in/dashboard/billing" },
-      { type: "QUICK_REPLY", text: "Already Paid" },
     ],
     variables: [
       { param: "{{1}}", name: "Customer Name", sample: "Pathfinder Realty Solutions" },
@@ -274,7 +273,6 @@ export const STANDARD_TEMPLATES: StandardTemplateDefinition[] = [
         type: "BUTTONS",
         buttons: [
           { type: "URL", text: "Pay Now", url: "https://crm.massivementor.in/dashboard/billing" },
-          { type: "QUICK_REPLY", text: "Already Paid" },
         ],
       },
     ],
@@ -282,7 +280,7 @@ export const STANDARD_TEMPLATES: StandardTemplateDefinition[] = [
   {
     name: "service_update",
     category: "UTILITY",
-    language: "en",
+    language: "en_US",
     headerType: "TEXT",
     headerText: "Service Update",
     bodyText:
@@ -361,20 +359,24 @@ export function renderTemplatePreview(
   };
 }
 
+export type MetaTemplate = {
+  id: string;
+  name: string;
+  status: string;
+  category: string;
+  language: string;
+  rejected_reason?: string;
+  quality_score?: { score: string };
+  components?: unknown[];
+};
+
 /**
  * Fetch live WhatsApp Message Templates from Meta Graph API for the active tenant.
  * Read-only: never modifies Meta templates.
  */
 export async function listTemplatesFromMeta(userId: string): Promise<{
   ok: boolean;
-  metaTemplates: Array<{
-    id: string;
-    name: string;
-    status: string;
-    category: string;
-    language: string;
-    components?: unknown[];
-  }>;
+  metaTemplates: MetaTemplate[];
   catalogTemplates: StandardTemplateDefinition[];
   error?: string;
 }> {
@@ -410,7 +412,7 @@ export async function listTemplatesFromMeta(userId: string): Promise<{
   }
 
   try {
-    const fields = "id,name,status,category,language,components";
+    const fields = "id,name,status,category,language,components,rejected_reason,quality_score";
     const url = `https://graph.facebook.com/${apiVersion}/${wabaId}/message_templates?fields=${encodeURIComponent(
       fields
     )}&limit=100`;
@@ -424,14 +426,7 @@ export async function listTemplatesFromMeta(userId: string): Promise<{
     });
 
     const json = (await res.json().catch(() => ({}))) as {
-      data?: Array<{
-        id: string;
-        name: string;
-        status: string;
-        category: string;
-        language: string;
-        components?: unknown[];
-      }>;
+      data?: MetaTemplate[];
       error?: { message?: string };
     };
 
@@ -455,6 +450,136 @@ export async function listTemplatesFromMeta(userId: string): Promise<{
       metaTemplates: [],
       catalogTemplates: catalog,
       error: err instanceof Error ? err.message : "Failed to query Meta Graph API",
+    };
+  }
+}
+
+/**
+ * Submit a template to Meta Graph API for review and approval.
+ * STRICT SAFETY REQUIREMENT: NEVER executes without explicit user confirmation.
+ */
+export async function submitTemplateToMeta(
+  userId: string,
+  templateName: string,
+  confirmed: boolean,
+  customHeaderHandle?: string
+): Promise<{
+  ok: boolean;
+  templateId?: string;
+  status?: string;
+  error?: string;
+  raw?: unknown;
+}> {
+  if (confirmed !== true) {
+    return {
+      ok: false,
+      error: "Explicit user confirmation is strictly required to submit WhatsApp templates to Meta.",
+    };
+  }
+
+  const tmpl = STANDARD_TEMPLATES.find((t) => t.name === templateName);
+  if (!tmpl) {
+    return {
+      ok: false,
+      error: `Template "${templateName}" not found in catalog.`,
+    };
+  }
+
+  const integration =
+    (await getWhatsAppIntegrationForTenant(userId)) ||
+    (await getIntegration(userId, "whatsapp"));
+
+  const cfg = (integration?.config || {}) as Record<string, unknown>;
+  const accessToken = normalizeWhatsAppAccessToken(
+    String(
+      cfg.accessToken ||
+        process.env.WHATSAPP_ACCESS_TOKEN ||
+        ""
+    )
+  );
+  const wabaId = String(
+    cfg.wabaId ||
+      process.env.WHATSAPP_BUSINESS_ACCOUNT_ID ||
+      ""
+  ).trim();
+  const apiVersion = String(cfg.apiVersion || process.env.WHATSAPP_API_VERSION || "v19.0")
+    .trim()
+    .replace(/^\//, "");
+
+  if (!accessToken || !wabaId) {
+    return {
+      ok: false,
+      error: "WhatsApp Cloud API is not connected. Missing access token or WABA ID.",
+    };
+  }
+
+  // Deep clone components for submission
+  const components = JSON.parse(JSON.stringify(tmpl.components)) as TemplateComponent[];
+
+  // If template has a document header and custom header handle provided, use it
+  if (tmpl.headerType === "DOCUMENT") {
+    const headerComp = components.find((c) => c.type === "HEADER");
+    if (headerComp) {
+      if (customHeaderHandle && customHeaderHandle.trim()) {
+        headerComp.example = { header_handle: [customHeaderHandle.trim()] };
+      }
+    }
+  }
+
+  const payload = {
+    name: tmpl.name,
+    category: tmpl.category,
+    language: tmpl.language,
+    components,
+  };
+
+  try {
+    const url = `https://graph.facebook.com/${apiVersion}/${wabaId}/message_templates`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify(payload),
+    });
+
+    const json = (await res.json().catch(() => ({}))) as {
+      id?: string;
+      status?: string;
+      error?: {
+        message?: string;
+        type?: string;
+        code?: number;
+        error_subcode?: number;
+        error_user_title?: string;
+        error_user_msg?: string;
+      };
+    };
+
+    if (!res.ok) {
+      const errMsg =
+        json.error?.error_user_msg ||
+        json.error?.message ||
+        `Meta Graph API returned HTTP ${res.status}`;
+      return {
+        ok: false,
+        error: errMsg,
+        raw: json,
+      };
+    }
+
+    return {
+      ok: true,
+      templateId: json.id,
+      status: json.status || "PENDING",
+      raw: json,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Failed to connect to Meta Graph API",
     };
   }
 }

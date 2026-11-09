@@ -1853,6 +1853,74 @@ class ApiClient {
     );
   }
 
+  async waListTemplates(token?: string | null) {
+    return this.get<{
+      metaTemplates: Array<{
+        id: string;
+        name: string;
+        status: string;
+        category: string;
+        language: string;
+        rejected_reason?: string;
+        quality_score?: { score: string };
+        components?: unknown[];
+      }>;
+      catalogTemplates: Array<{
+        name: string;
+        category: "UTILITY" | "MARKETING";
+        language: string;
+        headerType: "NONE" | "TEXT" | "DOCUMENT" | "IMAGE";
+        headerText?: string;
+        bodyText: string;
+        footerText?: string;
+        buttons?: Array<{ type: string; text: string; url?: string }>;
+        variables: Array<{ param: string; name: string; sample: string }>;
+        description: string;
+      }>;
+      error?: string;
+    }>("/whatsapp/templates", token);
+  }
+
+  async waGetCatalogTemplates(token?: string | null) {
+    return this.get<
+      Array<{
+        name: string;
+        category: "UTILITY" | "MARKETING";
+        language: string;
+        headerType: "NONE" | "TEXT" | "DOCUMENT" | "IMAGE";
+        headerText?: string;
+        bodyText: string;
+        footerText?: string;
+        buttons?: Array<{ type: string; text: string; url?: string }>;
+        variables: Array<{ param: string; name: string; sample: string }>;
+        description: string;
+      }>
+    >("/whatsapp/templates/catalog", token);
+  }
+
+  async waPreviewTemplate(name: string, params: string[] = [], token?: string | null) {
+    return this.post<{
+      ok: boolean;
+      renderedBody?: string;
+      renderedHeader?: string;
+      footer?: string;
+      buttons?: Array<{ type: string; text: string; url?: string }>;
+      error?: string;
+    }>("/whatsapp/templates/preview", { name, params }, token);
+  }
+
+  async waSubmitTemplate(
+    body: { name: string; confirmed: boolean; customHeaderHandle?: string },
+    token?: string | null
+  ) {
+    return this.post<{
+      ok: boolean;
+      templateId?: string;
+      status?: string;
+      error?: string;
+    }>("/whatsapp/templates/submit", body, token);
+  }
+
   /** Compose + send email to lead(s) via platform SMTP — POST /api/leads/send-email */
   async sendLeadEmail(
     body: {
