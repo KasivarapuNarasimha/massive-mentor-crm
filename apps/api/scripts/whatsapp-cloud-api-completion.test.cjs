@@ -289,3 +289,45 @@ test("Scenario 7: Inbound webhook message deduplication guard", () => {
   assert.equal(retryCall.status, "duplicate");
   assert.equal(retryCall.record.id, firstCall.record.id, "Should return existing record without creating duplicate");
 });
+
+// ─── 8. Server-Side Explicit Confirmation Enforcement ─────────────────────────
+
+test("Scenario 8: Explicit confirmation requirement for Meta template submission", async () => {
+  const { submitTemplateToMeta } = require("../dist/services/whatsapp-template.service.js");
+
+  // Call without confirmed flag
+  const unconfirmed = await submitTemplateToMeta("user_mock_1", "appointment_confirmation", false);
+  assert.equal(unconfirmed.ok, false);
+  assert.match(unconfirmed.error, /explicit user confirmation/i);
+
+  // Call with non-existent template
+  const invalidTmpl = await submitTemplateToMeta("user_mock_1", "non_existent_tmpl", true);
+  assert.equal(invalidTmpl.ok, false);
+  assert.match(invalidTmpl.error, /not found in catalog/i);
+});
+
+// ─── 9. Multi-Tenant Server-Side WABA & Button Integrity Guard ────────────────
+
+test("Scenario 9: Single-button-type compliance and server-side WABA protection", () => {
+  const { getCatalogTemplates } = require("../dist/services/whatsapp-template.service.js");
+  const templates = getCatalogTemplates();
+
+  templates.forEach((tmpl) => {
+    // 1. Language must be standard en_US
+    assert.equal(tmpl.language, "en_US", `${tmpl.name} language must be en_US`);
+
+    // 2. Buttons cannot mix QUICK_REPLY and URL/PHONE_NUMBER
+    if (tmpl.buttons && tmpl.buttons.length > 1) {
+      const types = new Set(tmpl.buttons.map((b) => b.type));
+      assert.ok(
+        !types.has("QUICK_REPLY") || types.size === 1,
+        `${tmpl.name} cannot mix QUICK_REPLY with other button types`
+      );
+    }
+
+    // 3. Variables must have valid non-empty samples
+    tmpl.variables.forEach((v) => {
+      assert.ok(v.sample && v.sample.length > 0, `Variable ${v.param} in ${tmpl.name} must have a non-empty sample`);
+    });
+  });
+});

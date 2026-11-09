@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { requireAuth } from "../middleware/auth.js";
+import { requireAuth, requireRole } from "../middleware/auth.js";
 import {
   listConversations,
   getConversation,
@@ -55,7 +55,11 @@ router.post("/broadcasts", createBroadcast);
 router.get("/templates", listTemplates);
 router.get("/templates/catalog", getCatalogTemplates);
 router.post("/templates/preview", previewTemplate);
-router.post("/templates/submit", submitTemplate);
+router.post(
+  "/templates/submit",
+  requireRole(["business_admin", "admin", "super_admin"]),
+  submitTemplate
+);
 
 router.get("/conversations", listConversations);
 router.post("/conversations/open", openForContact);

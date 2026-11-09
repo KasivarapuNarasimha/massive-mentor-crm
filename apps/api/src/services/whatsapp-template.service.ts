@@ -559,10 +559,17 @@ export async function submitTemplateToMeta(
     };
 
     if (!res.ok) {
-      const errMsg =
+      let errMsg =
         json.error?.error_user_msg ||
         json.error?.message ||
         `Meta Graph API returned HTTP ${res.status}`;
+
+      if (res.status === 429 || json.error?.code === 4 || json.error?.code === 17 || json.error?.code === 32) {
+        errMsg = `Meta API Rate Limit reached (${json.error?.message || "Too many requests"}). Please wait a few minutes before retrying.`;
+      } else if (json.error?.message?.toLowerCase().includes("already exists")) {
+        errMsg = `Template "${tmpl.name}" already exists on Meta WABA ${wabaId}. Check status in Template Center.`;
+      }
+
       return {
         ok: false,
         error: errMsg,
