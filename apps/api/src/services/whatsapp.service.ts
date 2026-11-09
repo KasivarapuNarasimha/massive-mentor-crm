@@ -144,6 +144,29 @@ export async function sendWhatsAppCloudMessage(opts: {
   const to = opts.to.replace(/[^\d+]/g, "").replace(/^\+/, "");
   if (to.length < 8) throw new Error("Invalid recipient phone number");
 
+  // Defense-in-depth: Unconditional opt-out & marketing consent enforcement across all routes & background handlers
+  if (opts.contactId) {
+    const contactRec = await prisma.contact.findFirst({
+      where: { id: opts.contactId, ...(businessId ? { businessId } : {}) },
+      select: { id: true, customFields: true },
+    });
+    if (contactRec) {
+      const { evaluateWhatsAppConsent } = await import("./lead-template-resolver.service.js");
+      const consent = evaluateWhatsAppConsent(
+        contactRec,
+        opts.templateName || "lead_enquiry_ack",
+        {
+          isCustomerWindowActive: isCustomerWindowOpen(opts.lastInboundAt),
+        }
+      );
+      if (!consent.isAllowedToSend) {
+        throw new Error(
+          consent.rejectionReason || "Cannot send WhatsApp message: Recipient consent requirement not met."
+        );
+      }
+    }
+  }
+
   // Enforce 24-hour Customer Service Window for free-form messages
   if (!opts.templateName && opts.lastInboundAt !== undefined) {
     if (!isCustomerWindowOpen(opts.lastInboundAt)) {

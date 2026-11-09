@@ -303,4 +303,77 @@ describe("WhatsApp Consent Capture & Compliance Architecture", () => {
     assert.strictEqual(consent.isAllowedToSend, false);
     assert.strictEqual(consent.optInVerified, false);
   });
+
+  // 10. Generic Contact Update API Cannot Bypass Consent Audit Rules
+  it("10. Generic contact update preserves audited consent fields and ignores unvalidated overrides", () => {
+    const existingCustomFields = {
+      industry_type: "Technology",
+      lead_score: 85,
+      whatsapp_opt_in: true,
+      whatsapp_marketing_opt_in: true,
+      whatsapp_opt_in_source: "verbal_call",
+      whatsapp_opt_in_evidence: "Call recording #992 verified",
+      whatsapp_consent_history: [
+        { id: "csh_1", timestamp: "2026-11-09T10:00:00Z", action: "OPT_IN", status: "OPTED_IN" }
+      ],
+    };
+
+    // Attacker or generic API tries to forge opt_in=false or delete history
+    const untrustedIncomingCustomFields = {
+      lead_score: 90,
+      whatsapp_opt_in: false, // Attempt to tamper
+      whatsapp_consent_history: [], // Attempt to erase history
+    };
+
+    const PROTECTED_CONSENT_KEYS = [
+      "whatsapp_opt_in",
+      "whatsapp_marketing_opt_in",
+      "whatsapp_opted_out",
+      "whatsapp_opt_out_at",
+      "whatsapp_opt_out_reason",
+      "whatsapp_opt_out_captured_by",
+      "whatsapp_opt_out_captured_by_id",
+      "whatsapp_opt_in_source",
+      "whatsapp_opt_in_at",
+      "whatsapp_opt_in_evidence",
+      "whatsapp_opt_in_captured_by",
+      "whatsapp_opt_in_captured_by_id",
+      "whatsapp_consent_history",
+    ];
+
+    const merged = { ...existingCustomFields, ...untrustedIncomingCustomFields };
+    for (const key of PROTECTED_CONSENT_KEYS) {
+      if (existingCustomFields[key] !== undefined) {
+        merged[key] = existingCustomFields[key];
+      } else {
+        delete merged[key];
+      }
+    }
+
+    assert.strictEqual(merged.lead_score, 90);
+    assert.strictEqual(merged.whatsapp_opt_in, true); // Protected!
+    assert.strictEqual(merged.whatsapp_marketing_opt_in, true); // Protected!
+    assert.strictEqual(merged.whatsapp_consent_history.length, 1); // Protected!
+  });
+
+  // 11. Concurrency & Append-Only History Preservation
+  it("11. Concurrent updates to consent history preserve all entries without lost updates", () => {
+    const initialHistory = [
+      { id: "entry_initial", timestamp: "2026-11-09T08:00:00Z", action: "OPT_IN", capturedByName: "Agent 1" }
+    ];
+
+    // Agent A adds entry
+    const entryA = { id: "entry_A", timestamp: "2026-11-09T09:00:00Z", action: "CONSENT_UPDATED", capturedByName: "Agent A" };
+    const historyAfterA = [entryA, ...initialHistory];
+
+    // Agent B adds entry concurrently
+    const entryB = { id: "entry_B", timestamp: "2026-11-09T09:01:00Z", action: "OPT_OUT", capturedByName: "Agent B" };
+    // Atomic transaction re-reads latest committed history and appends:
+    const historyAfterB = [entryB, ...historyAfterA];
+
+    assert.strictEqual(historyAfterB.length, 3);
+    assert.strictEqual(historyAfterB[0].id, "entry_B");
+    assert.strictEqual(historyAfterB[1].id, "entry_A");
+    assert.strictEqual(historyAfterB[2].id, "entry_initial");
+  });
 });

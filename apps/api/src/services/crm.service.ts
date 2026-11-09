@@ -485,6 +485,31 @@ export async function updateContact(
 
   const mergedCustom = mergeCustomFields(existing.customFields, applied.customFields);
 
+  // Consent protection: never allow generic contact update to tamper with audited consent fields
+  const existingCf = (existing.customFields || {}) as Record<string, unknown>;
+  const PROTECTED_CONSENT_KEYS = [
+    "whatsapp_opt_in",
+    "whatsapp_marketing_opt_in",
+    "whatsapp_opted_out",
+    "whatsapp_opt_out_at",
+    "whatsapp_opt_out_reason",
+    "whatsapp_opt_out_captured_by",
+    "whatsapp_opt_out_captured_by_id",
+    "whatsapp_opt_in_source",
+    "whatsapp_opt_in_at",
+    "whatsapp_opt_in_evidence",
+    "whatsapp_opt_in_captured_by",
+    "whatsapp_opt_in_captured_by_id",
+    "whatsapp_consent_history",
+  ];
+  for (const key of PROTECTED_CONSENT_KEYS) {
+    if (existingCf[key] !== undefined) {
+      (mergedCustom as Record<string, unknown>)[key] = existingCf[key];
+    } else {
+      delete (mergedCustom as Record<string, unknown>)[key];
+    }
+  }
+
   const nextStatus = String(
     applied.core.status ?? parsed.status ?? existing.status
   );

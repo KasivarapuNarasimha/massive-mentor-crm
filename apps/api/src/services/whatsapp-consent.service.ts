@@ -193,42 +193,56 @@ export async function recordContactWhatsAppConsent(
     capturedByEmail: agent?.email,
   };
 
-  const updatedCf: Record<string, unknown> = {
-    ...cf,
-    whatsapp_opt_in: true,
-    whatsapp_marketing_opt_in: isMarketing,
-    whatsapp_opt_in_source: input.source.trim(),
-    whatsapp_opt_in_at: nowIso,
-    whatsapp_opt_in_evidence: input.evidence.trim(),
-    whatsapp_opt_in_captured_by: agentName,
-    whatsapp_opt_in_captured_by_id: userId,
-    whatsapp_opted_out: false,
-    whatsapp_opt_out_at: null,
-    whatsapp_opt_out_reason: null,
-    whatsapp_opt_out_captured_by: null,
-    whatsapp_opt_out_captured_by_id: null,
-    whatsapp_consent_history: [newEntry, ...existingHistory],
-  };
+  // Atomic transaction: Re-read latest customFields inside transaction to prevent concurrent lost updates,
+  // update contact consent state, and persist immutable Activity log together.
+  await prisma.$transaction(async (tx) => {
+    const freshContact = await tx.contact.findUnique({
+      where: { id: contact.id },
+      select: { customFields: true },
+    });
+    const freshCf = (freshContact?.customFields as Record<string, unknown> | null | undefined) || {};
+    const freshHistory: WhatsAppConsentHistoryEntry[] = Array.isArray(freshCf.whatsapp_consent_history)
+      ? (freshCf.whatsapp_consent_history as WhatsAppConsentHistoryEntry[])
+      : [];
 
-  await prisma.contact.update({
-    where: { id: contact.id },
-    data: { customFields: updatedCf as object },
-  });
+    const updatedCf: Record<string, unknown> = {
+      ...freshCf,
+      whatsapp_opt_in: true,
+      whatsapp_marketing_opt_in: isMarketing,
+      whatsapp_opt_in_source: input.source.trim(),
+      whatsapp_opt_in_at: nowIso,
+      whatsapp_opt_in_evidence: input.evidence.trim(),
+      whatsapp_opt_in_captured_by: agentName,
+      whatsapp_opt_in_captured_by_id: userId,
+      whatsapp_opted_out: false,
+      whatsapp_opt_out_at: null,
+      whatsapp_opt_out_reason: null,
+      whatsapp_opt_out_captured_by: null,
+      whatsapp_opt_out_captured_by_id: null,
+      whatsapp_consent_history: [newEntry, ...freshHistory],
+    };
 
-  // Log immutable Activity row
-  await logActivity({
-    userId,
-    businessId,
-    entityType: "contact",
-    entityId: contact.id,
-    action: "whatsapp_consent_recorded",
-    details: {
-      summary: `${agentName} recorded WhatsApp affirmative consent (${isMarketing ? "General + Marketing" : "General Only"}) via ${input.source.trim()}`,
-      source: input.source.trim(),
-      marketingConsent: isMarketing,
-      evidence: input.evidence.trim(),
-      capturedAt: nowIso,
-    },
+    await tx.contact.update({
+      where: { id: contact.id },
+      data: { customFields: updatedCf as object },
+    });
+
+    await tx.activity.create({
+      data: {
+        userId,
+        businessId,
+        entityType: "contact",
+        entityId: contact.id,
+        action: "whatsapp_consent_recorded",
+        details: {
+          summary: `${agentName} recorded WhatsApp affirmative consent (${isMarketing ? "General + Marketing" : "General Only"}) via ${input.source.trim()}`,
+          source: input.source.trim(),
+          marketingConsent: isMarketing,
+          evidence: input.evidence.trim(),
+          capturedAt: nowIso,
+        },
+      },
+    });
   });
 
   return getContactWhatsAppConsent(userId, contactId);
@@ -287,35 +301,49 @@ export async function recordContactWhatsAppOptOut(
     capturedByEmail: agent?.email,
   };
 
-  const updatedCf: Record<string, unknown> = {
-    ...cf,
-    whatsapp_opt_in: false,
-    whatsapp_marketing_opt_in: false,
-    whatsapp_opted_out: true,
-    whatsapp_opt_out_at: nowIso,
-    whatsapp_opt_out_reason: input.reason.trim(),
-    whatsapp_opt_out_captured_by: agentName,
-    whatsapp_opt_out_captured_by_id: userId,
-    whatsapp_consent_history: [optOutEntry, ...existingHistory],
-  };
+  // Atomic transaction: Re-read latest customFields inside transaction to prevent concurrent lost updates,
+  // update contact consent state to opted-out, and persist immutable Activity log together.
+  await prisma.$transaction(async (tx) => {
+    const freshContact = await tx.contact.findUnique({
+      where: { id: contact.id },
+      select: { customFields: true },
+    });
+    const freshCf = (freshContact?.customFields as Record<string, unknown> | null | undefined) || {};
+    const freshHistory: WhatsAppConsentHistoryEntry[] = Array.isArray(freshCf.whatsapp_consent_history)
+      ? (freshCf.whatsapp_consent_history as WhatsAppConsentHistoryEntry[])
+      : [];
 
-  await prisma.contact.update({
-    where: { id: contact.id },
-    data: { customFields: updatedCf as object },
-  });
+    const updatedCf: Record<string, unknown> = {
+      ...freshCf,
+      whatsapp_opt_in: false,
+      whatsapp_marketing_opt_in: false,
+      whatsapp_opted_out: true,
+      whatsapp_opt_out_at: nowIso,
+      whatsapp_opt_out_reason: input.reason.trim(),
+      whatsapp_opt_out_captured_by: agentName,
+      whatsapp_opt_out_captured_by_id: userId,
+      whatsapp_consent_history: [optOutEntry, ...freshHistory],
+    };
 
-  // Log immutable Activity row
-  await logActivity({
-    userId,
-    businessId,
-    entityType: "contact",
-    entityId: contact.id,
-    action: "whatsapp_opt_out",
-    details: {
-      summary: `${agentName} recorded WhatsApp opt-out for lead. Reason: ${input.reason.trim()}`,
-      reason: input.reason.trim(),
-      capturedAt: nowIso,
-    },
+    await tx.contact.update({
+      where: { id: contact.id },
+      data: { customFields: updatedCf as object },
+    });
+
+    await tx.activity.create({
+      data: {
+        userId,
+        businessId,
+        entityType: "contact",
+        entityId: contact.id,
+        action: "whatsapp_opt_out",
+        details: {
+          summary: `${agentName} recorded WhatsApp opt-out for lead. Reason: ${input.reason.trim()}`,
+          reason: input.reason.trim(),
+          capturedAt: nowIso,
+        },
+      },
+    });
   });
 
   return getContactWhatsAppConsent(userId, contactId);
