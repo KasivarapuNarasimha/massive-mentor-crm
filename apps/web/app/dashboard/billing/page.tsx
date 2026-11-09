@@ -590,8 +590,8 @@ export default function BillingPage() {
   const biz = data?.business;
   const access = data?.access;
   const hasActivePaidSub =
-    (!access?.isTrial && biz?.planStatus === "active") ||
-    (data?.payments || []).some((p) => p.status === "paid");
+    (!access?.isTrial && biz?.plan !== "trial") ||
+    (data?.payments || []).some((p) => p.status === "paid" || p.status === "captured");
 
   const filteredPlans = useMemo(() => {
     const list = (data?.plans || []).filter(

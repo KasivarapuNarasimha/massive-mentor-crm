@@ -270,16 +270,29 @@ async function resolveCheckoutQuote(
 
   const purpose: CheckoutPurpose = opts?.purpose || "checkout";
 
-  const latestPaid = await prisma.billingPayment.findFirst({
-    where: { businessId, status: "paid" },
-    orderBy: [{ paidAt: "desc" }, { createdAt: "desc" }],
-  });
+  const [latestPaid, hasPaidPlatformInvoice, hasExistingPaidSub] = await Promise.all([
+    prisma.billingPayment.findFirst({
+      where: { businessId, status: { in: ["paid", "captured"] } },
+      orderBy: [{ paidAt: "desc" }, { createdAt: "desc" }],
+    }),
+    prisma.platformInvoice.findFirst({
+      where: { businessId, status: "paid" },
+      select: { id: true },
+    }),
+    prisma.subscription.findFirst({
+      where: { businessId, status: { in: ["active", "past_due"] } },
+      select: { id: true },
+    }),
+  ]);
   const paidContract: PaidContract | null = latestPaid
     ? paidContractFromMetadata(latestPaid.metadata)
     : null;
 
   const existingPaidSubscription =
-    !biz.isTrial && biz.plan !== "trial" && (biz.planStatus === "active" || biz.planStatus === "past_due");
+    Boolean(latestPaid) ||
+    Boolean(hasPaidPlatformInvoice) ||
+    Boolean(hasExistingPaidSub) ||
+    (!biz.isTrial && biz.plan !== "trial");
   const listQuote = quoteSaasCharge({
     planCode: plan.code,
     purpose,
