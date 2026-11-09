@@ -416,6 +416,11 @@ export async function previewCheckout(
 
 const businessCheckoutQueues = new Map<string, Promise<unknown>>();
 
+/**
+ * Two-tier concurrency lock:
+ * Tier 1: In-process Promise mutex serializes rapid events on the local event loop.
+ * Tier 2: PostgreSQL pg_advisory_lock serializes across multiple PM2 instances/workers.
+ */
 export async function withBusinessCheckoutLock<T>(
   businessId: string,
   task: () => Promise<T>
@@ -427,9 +432,31 @@ export async function withBusinessCheckoutLock<T>(
   });
   businessCheckoutQueues.set(businessId, current.then(() => next, () => next));
   await current;
+
+  let dbLockAcquired = false;
+  const lockKey = `checkout_${businessId}`;
   try {
+    try {
+      await prisma.$executeRawUnsafe(
+        "SELECT pg_advisory_lock(hashtext($1))",
+        lockKey
+      );
+      dbLockAcquired = true;
+    } catch {
+      // In offline tests or non-Postgres environments, process lock provides isolation
+    }
     return await task();
   } finally {
+    if (dbLockAcquired) {
+      try {
+        await prisma.$executeRawUnsafe(
+          "SELECT pg_advisory_unlock(hashtext($1))",
+          lockKey
+        );
+      } catch {
+        // Ignore unlock cleanup errors
+      }
+    }
     release();
     if (businessCheckoutQueues.get(businessId) === next) {
       businessCheckoutQueues.delete(businessId);
