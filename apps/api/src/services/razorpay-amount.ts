@@ -57,7 +57,8 @@ export type CaptureDecision = {
     | "overpayment"
     | "invalid"
     | "already_processed"
-    | "already_activated";
+    | "already_activated"
+    | "cancelled";
 };
 
 /**
