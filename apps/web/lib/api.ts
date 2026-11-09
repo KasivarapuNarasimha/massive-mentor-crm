@@ -2079,7 +2079,21 @@ async waListTemplates(token?: string | null) {
         normalizedPhone: string;
         e164Phone?: string;
         isPhoneValid?: boolean;
-        optInStatus?: "opted_in" | "opted_out" | "unknown";
+        optInStatus?: "OPTED_IN" | "OPTED_OUT" | "MISSING_CONSENT" | "opted_in" | "opted_out" | "unknown";
+        optInVerified?: boolean;
+        optInSource?: string | null;
+        optInTimestamp?: string | null;
+        optInEvidence?: string | null;
+      };
+      consentRecord?: {
+        status: "OPTED_IN" | "OPTED_OUT" | "MISSING_CONSENT";
+        isAllowedToSend: boolean;
+        optInVerified: boolean;
+        optInSource?: string | null;
+        optInTimestamp?: string | null;
+        optInEvidence?: string | null;
+        rejectionReason?: string | null;
+        templateCategory: "UTILITY" | "MARKETING";
       };
       hasOutstandingInvoice?: boolean;
       invoiceDetails?: {
@@ -2143,6 +2157,11 @@ async waListTemplates(token?: string | null) {
       templateHeader?: {
         type: "document" | "image" | "text";
         document?: { id?: string; link?: string; filename?: string };
+      };
+      consentEvidence?: {
+        confirmed: boolean;
+        source?: string;
+        evidence?: string;
       };
     },
     token?: string | null

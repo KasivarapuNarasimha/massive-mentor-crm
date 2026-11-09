@@ -599,7 +599,11 @@ export async function previewLeadTemplate(req: AuthenticatedRequest, res: Respon
       // Best effort fallback
     }
 
-    const { renderLeadTemplatePreview, normalizeIndianE164Phone } = await import("../services/lead-template-resolver.service.js");
+    const {
+      renderLeadTemplatePreview,
+      normalizeIndianE164Phone,
+      evaluateWhatsAppConsent,
+    } = await import("../services/lead-template-resolver.service.js");
 
     const phoneInfo = normalizeIndianE164Phone(contact.whatsapp || contact.phone || "");
 
@@ -649,14 +653,10 @@ export async function previewLeadTemplate(req: AuthenticatedRequest, res: Respon
       };
     }
 
-    // Customer WhatsApp opt-in check
-    const cf = (contact.customFields || {}) as Record<string, unknown>;
-    const isOptedOut =
-      cf.whatsapp_opt_in === false ||
-      cf.whatsappOptIn === false ||
-      cf.opt_in === "no" ||
-      String(cf.whatsapp_consent || "").toLowerCase() === "opt_out";
-    const optInStatus = isOptedOut ? "opted_out" : "opted_in";
+    // Customer WhatsApp affirmative consent evaluation
+    const consent = evaluateWhatsAppConsent(contact, templateName, {
+      isCustomerWindowActive: isWindowOpen,
+    });
 
     const enrichedCatalog = STANDARD_TEMPLATES.map((t) => {
       const live = metaTemplates.find((m) => m.name.toLowerCase() === t.name.toLowerCase());
@@ -695,8 +695,13 @@ export async function previewLeadTemplate(req: AuthenticatedRequest, res: Respon
           normalizedPhone: phoneInfo.digits,
           e164Phone: phoneInfo.e164,
           isPhoneValid: phoneInfo.isValid,
-          optInStatus,
+          optInStatus: consent.status,
+          optInVerified: consent.optInVerified,
+          optInSource: consent.optInSource || null,
+          optInTimestamp: consent.optInTimestamp || null,
+          optInEvidence: consent.optInEvidence || null,
         },
+        consentRecord: consent,
         hasOutstandingInvoice: !!invoiceLookup,
         invoiceDetails: invoiceLookup || null,
         isWindowOpen,
@@ -739,29 +744,71 @@ export async function sendLeadTemplate(req: AuthenticatedRequest, res: Response)
       return res.status(404).json({ success: false, error: "Lead/Contact not found" });
     }
 
-    // 1) Verify customer WhatsApp opt-in
-    const cf = (contact.customFields || {}) as Record<string, unknown>;
-    const isOptedOut =
-      cf.whatsapp_opt_in === false ||
-      cf.whatsappOptIn === false ||
-      cf.opt_in === "no" ||
-      String(cf.whatsapp_consent || "").toLowerCase() === "opt_out";
-    if (isOptedOut) {
-      return res.status(400).json({
-        success: false,
-        error: "Cannot send WhatsApp message: Contact has explicitly opted out of WhatsApp communications.",
-      });
-    }
+    // 1) Phone normalization (avoid duplicate 91 country codes, standard E.164 digits)
+    const {
+      normalizeIndianE164Phone,
+      resolveTemplateVariablesForLead,
+      evaluateWhatsAppConsent,
+    } = await import("../services/lead-template-resolver.service.js");
 
-    // 2) Phone normalization (avoid duplicate 91 country codes, standard E.164 digits)
-    const { normalizeIndianE164Phone, resolveTemplateVariablesForLead } = await import(
-      "../services/lead-template-resolver.service.js"
-    );
     const phoneInfo = normalizeIndianE164Phone(contact.whatsapp || contact.phone || "");
     if (!phoneInfo.isValid) {
       return res.status(400).json({
         success: false,
         error: "Lead does not have a valid WhatsApp phone number (minimum 10 digits required).",
+      });
+    }
+
+    // Check 24-hour customer service window status
+    const convForWindow = await prisma.whatsAppConversation.findFirst({
+      where: {
+        businessId,
+        OR: [
+          { phone: phoneInfo.digits },
+          { phone: phoneInfo.localTen },
+          { contactId: contact.id },
+        ],
+      },
+      select: { id: true, lastInboundAt: true },
+    });
+    const isWindowOpen = isCustomerWindowOpen(convForWindow?.lastInboundAt);
+
+    // 2) Strict Affirmative WhatsApp Opt-In Verification
+    const agentConsentInput = req.body?.consentEvidence
+      ? {
+          confirmed: Boolean(req.body.consentEvidence.confirmed),
+          source: req.body.consentEvidence.source ? String(req.body.consentEvidence.source) : undefined,
+          evidence: req.body.consentEvidence.evidence ? String(req.body.consentEvidence.evidence) : undefined,
+        }
+      : undefined;
+
+    const consent = evaluateWhatsAppConsent(contact, String(templateName), {
+      isCustomerWindowActive: isWindowOpen,
+      agentExplicitConsentConfirmation: agentConsentInput,
+    });
+
+    if (!consent.isAllowedToSend) {
+      return res.status(400).json({
+        success: false,
+        error: consent.rejectionReason || "Cannot send WhatsApp message: Recipient consent requirement not met.",
+        consentStatus: consent.status,
+      });
+    }
+
+    // If agent recorded affirmative consent evidence, persist to lead customFields
+    if (agentConsentInput?.confirmed && consent.optInVerified && consent.optInEvidence) {
+      const currentCf = (contact.customFields || {}) as Record<string, unknown>;
+      await prisma.contact.update({
+        where: { id: contact.id },
+        data: {
+          customFields: {
+            ...currentCf,
+            whatsapp_opt_in: true,
+            whatsapp_opt_in_source: consent.optInSource,
+            whatsapp_opt_in_at: consent.optInTimestamp,
+            whatsapp_opt_in_evidence: consent.optInEvidence,
+          },
+        },
       });
     }
 
@@ -846,15 +893,18 @@ export async function sendLeadTemplate(req: AuthenticatedRequest, res: Response)
         action: "whatsapp_template_sent",
         details: {
           templateName: String(templateName),
+          templateCategory: consent.templateCategory,
           language: templateLanguage || "en_US",
           to: phoneInfo.digits,
           e164: phoneInfo.e164,
           waMessageId: record.waMessageId,
           messageId: record.id,
           status: record.status,
-          optInVerified: true,
-          optInSource: "crm_lead_consent",
-          optInTimestamp: new Date().toISOString(),
+          optInStatus: consent.status,
+          optInVerified: consent.optInVerified,
+          optInSource: consent.optInSource || null,
+          optInTimestamp: consent.optInTimestamp || null,
+          optInEvidence: consent.optInEvidence || null,
           variables: resolvedVars.map((v) => ({ param: v.param, value: v.resolvedValue })),
         },
       });

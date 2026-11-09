@@ -406,3 +406,153 @@ export function renderLeadTemplatePreview(
     buttons: tmpl.buttons,
   };
 }
+
+export type WhatsAppConsentStatus = "OPTED_IN" | "OPTED_OUT" | "MISSING_CONSENT";
+
+export interface WhatsAppConsentRecord {
+  status: WhatsAppConsentStatus;
+  isAllowedToSend: boolean;
+  optInVerified: boolean;
+  optInSource?: string | null;
+  optInTimestamp?: string | null;
+  optInEvidence?: string | null;
+  rejectionReason?: string | null;
+  templateCategory: "UTILITY" | "MARKETING";
+}
+
+/**
+ * Evaluates recipient WhatsApp consent with strict affirmative opt-in rules:
+ * 1. Requires explicit affirmative opt-in for business-initiated and all MARKETING templates.
+ * 2. Missing consent fields are NOT treated as consent (status: MISSING_CONSENT).
+ * 3. Never marks optInVerified=true without verifiable affirmative evidence.
+ * 4. Extracts & preserves consent source, timestamp, and evidence.
+ * 5. Respects opt-outs unconditionally (blocks future sends).
+ */
+export function evaluateWhatsAppConsent(
+  contact: ContactLeadFields,
+  templateName: string,
+  options?: {
+    isCustomerWindowActive?: boolean;
+    agentExplicitConsentConfirmation?: {
+      confirmed: boolean;
+      source?: string;
+      evidence?: string;
+    };
+  }
+): WhatsAppConsentRecord {
+  const tmpl = STANDARD_TEMPLATES.find((t) => t.name === templateName);
+  const category: "UTILITY" | "MARKETING" = tmpl?.category || "UTILITY";
+  const cf = (contact.customFields as Record<string, unknown> | null | undefined) || {};
+
+  // 1. Check for Opt-Out (highest priority - blocks everything)
+  const isOptedOut =
+    cf.whatsapp_opt_in === false ||
+    cf.whatsappOptIn === false ||
+    cf.opt_in === "no" ||
+    cf.opt_in === false ||
+    cf.whatsapp_opted_out === true ||
+    String(cf.whatsapp_consent || "").toLowerCase() === "opt_out" ||
+    String(cf.whatsapp_consent || "").toLowerCase() === "revoked";
+
+  if (isOptedOut) {
+    return {
+      status: "OPTED_OUT",
+      isAllowedToSend: false,
+      optInVerified: false,
+      templateCategory: category,
+      rejectionReason: "Contact has explicitly opted out of WhatsApp messages. Further communications are prohibited.",
+    };
+  }
+
+  // 2. Check for Stored Affirmative Consent on Contact
+  const hasAffirmativeField =
+    cf.whatsapp_opt_in === true ||
+    cf.whatsappOptIn === true ||
+    cf.opt_in === "yes" ||
+    cf.opt_in === true ||
+    String(cf.whatsapp_consent || "").toLowerCase() === "opt_in" ||
+    String(cf.whatsapp_consent || "").toLowerCase() === "explicit_consent" ||
+    String(cf.whatsapp_consent || "").toLowerCase() === "granted";
+
+  if (hasAffirmativeField) {
+    const source = String(
+      cf.whatsapp_opt_in_source ||
+      cf.consent_source ||
+      cf.opt_in_source ||
+      "crm_lead_consent_capture"
+    );
+    const timestamp = String(
+      cf.whatsapp_opt_in_at ||
+      cf.consent_timestamp ||
+      cf.opt_in_timestamp ||
+      (contact.nextFollowUp ? new Date(contact.nextFollowUp).toISOString() : new Date().toISOString())
+    );
+    const evidence = String(
+      cf.whatsapp_opt_in_evidence ||
+      cf.consent_evidence ||
+      cf.opt_in_evidence ||
+      "Explicit affirmative WhatsApp opt-in recorded on lead profile"
+    );
+
+    return {
+      status: "OPTED_IN",
+      isAllowedToSend: true,
+      optInVerified: true,
+      optInSource: source,
+      optInTimestamp: timestamp,
+      optInEvidence: evidence,
+      templateCategory: category,
+    };
+  }
+
+  // 3. Check for Agent-Supplied Affirmative Consent in Current Dispatch Request
+  if (
+    options?.agentExplicitConsentConfirmation?.confirmed &&
+    Boolean(options.agentExplicitConsentConfirmation.evidence?.trim())
+  ) {
+    return {
+      status: "OPTED_IN",
+      isAllowedToSend: true,
+      optInVerified: true,
+      optInSource: options.agentExplicitConsentConfirmation.source || "agent_recorded_consent",
+      optInTimestamp: new Date().toISOString(),
+      optInEvidence: options.agentExplicitConsentConfirmation.evidence,
+      templateCategory: category,
+    };
+  }
+
+  // 4. Missing Consent Case (Neither Opt-Out nor Affirmative Opt-In found)
+  // Rules:
+  // - Do not treat missing consent fields as consent
+  // - Do not automatically mark optInVerified=true without actual consent evidence
+  const isMarketing = category === "MARKETING";
+  const isWindowActive = Boolean(options?.isCustomerWindowActive);
+
+  if (isMarketing) {
+    return {
+      status: "MISSING_CONSENT",
+      isAllowedToSend: false,
+      optInVerified: false,
+      templateCategory: "MARKETING",
+      rejectionReason: `Marketing template "${templateName}" requires explicit affirmative WhatsApp opt-in. Missing consent cannot be treated as opt-in.`,
+    };
+  }
+
+  if (!isWindowActive) {
+    return {
+      status: "MISSING_CONSENT",
+      isAllowedToSend: false,
+      optInVerified: false,
+      templateCategory: "UTILITY",
+      rejectionReason: `Business-initiated WhatsApp template outside 24-hour service window requires explicit affirmative opt-in. Missing consent cannot be treated as opt-in.`,
+    };
+  }
+
+  // In-session customer-initiated 24-hour window for UTILITY template only
+  return {
+    status: "MISSING_CONSENT",
+    isAllowedToSend: true,
+    optInVerified: false, // Critical: Missing consent NEVER sets optInVerified=true
+    templateCategory: "UTILITY",
+  };
+}

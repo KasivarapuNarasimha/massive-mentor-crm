@@ -6,7 +6,9 @@ import { toast } from "sonner";
 import {
   resolveTemplateVariablesForLead,
   normalizeIndianE164Phone,
+  evaluateWhatsAppConsent,
   type InvoiceLookupData,
+  type WhatsAppConsentRecord,
 } from "@/lib/lead-template-resolver";
 
 // Zero-dependency SVG Icons
@@ -162,7 +164,11 @@ export function SendWhatsAppTemplateModal({
   const [lastInboundAt, setLastInboundAt] = useState<string | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [sending, setSending] = useState(false);
-  const [optInStatus, setOptInStatus] = useState<"opted_in" | "opted_out" | "unknown">("opted_in");
+  const [optInStatus, setOptInStatus] = useState<"OPTED_IN" | "OPTED_OUT" | "MISSING_CONSENT">("MISSING_CONSENT");
+  const [consentRecord, setConsentRecord] = useState<WhatsAppConsentRecord | null>(null);
+  const [manualConsentConfirmed, setManualConsentConfirmed] = useState(false);
+  const [manualConsentSource, setManualConsentSource] = useState("web_inquiry_form");
+  const [manualConsentEvidence, setManualConsentEvidence] = useState("");
   const [invoiceDetails, setInvoiceDetails] = useState<InvoiceLookupData | null>(null);
   const [hasOutstandingInvoice, setHasOutstandingInvoice] = useState(false);
 
@@ -177,9 +183,18 @@ export function SendWhatsAppTemplateModal({
           setAvailableTemplates(res.data.availableTemplates || []);
           setIsWindowOpen(res.data.isWindowOpen);
           setLastInboundAt(res.data.lastInboundAt);
-          if (res.data.contact?.optInStatus) {
-            setOptInStatus(res.data.contact.optInStatus as "opted_in" | "opted_out");
+
+          if (res.data.consentRecord) {
+            setConsentRecord(res.data.consentRecord);
+            setOptInStatus(res.data.consentRecord.status);
+          } else {
+            const evaluated = evaluateWhatsAppConsent(contact, templateName || "lead_enquiry_ack", {
+              isCustomerWindowActive: res.data.isWindowOpen,
+            });
+            setConsentRecord(evaluated);
+            setOptInStatus(evaluated.status);
           }
+
           setInvoiceDetails(res.data.invoiceDetails || null);
           setHasOutstandingInvoice(Boolean(res.data.hasOutstandingInvoice));
 
@@ -202,12 +217,14 @@ export function SendWhatsAppTemplateModal({
         setLoading(false);
       }
     },
-    [contact.id, token]
+    [contact, token]
   );
 
   useEffect(() => {
     if (open) {
       setConfirmed(false);
+      setManualConsentConfirmed(false);
+      setManualConsentEvidence("");
       loadPreview("lead_enquiry_ack");
     }
   }, [open, loadPreview]);
@@ -225,6 +242,17 @@ export function SendWhatsAppTemplateModal({
   const handleTemplateChange = (name: string) => {
     setSelectedTemplateName(name);
     setConfirmed(false);
+
+    // Re-evaluate consent for newly selected template (accounting for marketing vs utility rules)
+    const evaluated = evaluateWhatsAppConsent(contact, name, {
+      isCustomerWindowActive: isWindowOpen,
+      agentExplicitConsentConfirmation: manualConsentConfirmed && manualConsentEvidence
+        ? { confirmed: true, source: manualConsentSource, evidence: manualConsentEvidence }
+        : undefined,
+    });
+    setConsentRecord(evaluated);
+    setOptInStatus(evaluated.status);
+
     const tmpl = availableTemplates.find((t) => t.name === name);
     if (tmpl) {
       // Re-resolve variables for this specific template using client resolver
@@ -275,20 +303,39 @@ export function SendWhatsAppTemplateModal({
     () => normalizeIndianE164Phone(contact.whatsapp || contact.phone || ""),
     [contact.whatsapp, contact.phone]
   );
+
+  // Consent & Compliance Resolution
+  const isConsentAllowed = Boolean(
+    consentRecord?.isAllowedToSend ||
+    (manualConsentConfirmed && manualConsentEvidence.trim().length > 3)
+  );
+  const isOptedOut = optInStatus === "OPTED_OUT" || consentRecord?.status === "OPTED_OUT";
   const isPhoneValid = phoneInfo.isValid;
-  const isOptedOut = optInStatus === "opted_out";
   const isTemplateApproved = selectedTemplate?.isApproved === true;
   const areAllVariablesFilled = selectedTemplate
     ? selectedTemplate.variables.every((v) => (variableValues[v.param] || "").trim().length > 0)
     : false;
 
   const canSend =
-    isPhoneValid && !isOptedOut && isTemplateApproved && confirmed && areAllVariablesFilled && !sending;
+    isPhoneValid &&
+    isConsentAllowed &&
+    !isOptedOut &&
+    isTemplateApproved &&
+    confirmed &&
+    areAllVariablesFilled &&
+    !sending;
 
   // Send action
   const handleSend = async () => {
     if (isOptedOut) {
       toast.error("Cannot send: Contact has explicitly opted out of WhatsApp messages.");
+      return;
+    }
+    if (!isConsentAllowed) {
+      toast.error(
+        consentRecord?.rejectionReason ||
+          "Explicit affirmative WhatsApp opt-in is required before sending."
+      );
       return;
     }
     if (!canSend || !selectedTemplate) {
@@ -312,6 +359,14 @@ export function SendWhatsAppTemplateModal({
           templateLanguage: selectedTemplate.language || "en_US",
           variables: variableValues,
           confirmed: true,
+          consentEvidence:
+            manualConsentConfirmed && manualConsentEvidence.trim()
+              ? {
+                  confirmed: true,
+                  source: manualConsentSource || "crm_agent_recorded_opt_in",
+                  evidence: manualConsentEvidence.trim(),
+                }
+              : undefined,
         },
         token
       );
@@ -432,7 +487,9 @@ export function SendWhatsAppTemplateModal({
                 className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
                   isOptedOut
                     ? "bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300"
-                    : "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300"
+                    : consentRecord?.status === "OPTED_IN" || (manualConsentConfirmed && manualConsentEvidence)
+                    ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300"
+                    : "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300"
                 }`}
               >
                 <IconShieldCheck className="w-4 h-4" />
@@ -444,14 +501,26 @@ export function SendWhatsAppTemplateModal({
                     className={
                       isOptedOut
                         ? "text-rose-600 dark:text-rose-400 font-bold"
-                        : "text-emerald-600 dark:text-emerald-400 font-bold"
+                        : consentRecord?.status === "OPTED_IN" || (manualConsentConfirmed && manualConsentEvidence)
+                        ? "text-emerald-600 dark:text-emerald-400 font-bold"
+                        : "text-amber-600 dark:text-amber-400 font-bold"
                     }
                   >
-                    {isOptedOut ? "OPTED OUT" : "VERIFIED"}
+                    {isOptedOut
+                      ? "OPTED OUT"
+                      : consentRecord?.status === "OPTED_IN" || (manualConsentConfirmed && manualConsentEvidence)
+                      ? "AFFIRMATIVE OPT-IN"
+                      : "MISSING OPT-IN"}
                   </span>
                 </p>
-                <p className="text-[11px] text-slate-500">
-                  {isOptedOut ? "Messages blocked by policy" : "Customer consent valid"}
+                <p className="text-[11px] text-slate-500 truncate">
+                  {isOptedOut
+                    ? "Messages blocked by policy"
+                    : consentRecord?.status === "OPTED_IN"
+                    ? `${consentRecord.optInSource || "Lead Consent"} · Verified`
+                    : manualConsentConfirmed && manualConsentEvidence
+                    ? "Agent-verified affirmative consent"
+                    : "Consent evidence required"}
                 </p>
               </div>
             </div>
@@ -467,6 +536,72 @@ export function SendWhatsAppTemplateModal({
                   This lead has explicitly opted out of WhatsApp messages or has revoked consent. Sending is blocked server-side and cannot be overridden.
                 </p>
               </div>
+            </div>
+          )}
+
+          {/* Missing Consent & Affirmative Opt-In Capture Card */}
+          {consentRecord?.status === "MISSING_CONSENT" && !isOptedOut && (
+            <div className="p-3.5 rounded-xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-300 dark:border-amber-800/60 text-xs space-y-2.5">
+              <div className="flex items-start gap-2">
+                <IconShieldCheck className="w-4 h-4 text-amber-600 dark:text-amber-400 mt-0.5 shrink-0" />
+                <div>
+                  <p className="font-semibold text-amber-900 dark:text-amber-200">
+                    WhatsApp Affirmative Opt-In Required
+                  </p>
+                  <p className="text-[11.5px] text-amber-800 dark:text-amber-300 mt-0.5 leading-relaxed">
+                    Meta Cloud API policies strictly require explicit affirmative opt-in before sending business-initiated messages and all MARKETING templates. Missing consent fields cannot be treated as opt-in.
+                  </p>
+                </div>
+              </div>
+
+              <label className="flex items-start gap-2 cursor-pointer bg-white dark:bg-slate-900 p-2.5 rounded-lg border border-amber-200 dark:border-amber-900/60">
+                <input
+                  type="checkbox"
+                  checked={manualConsentConfirmed}
+                  onChange={(e) => setManualConsentConfirmed(e.target.checked)}
+                  className="mt-0.5 rounded border-amber-400 text-emerald-600 focus:ring-emerald-500"
+                />
+                <div className="text-[11px] text-slate-700 dark:text-slate-300">
+                  <span className="font-semibold text-slate-900 dark:text-white">
+                    I certify that this recipient provided verifiable affirmative WhatsApp opt-in.
+                  </span>
+                  <p className="text-[10.5px] text-slate-500 mt-0.5">
+                    Consent timestamp, source, and evidence will be recorded and audited on the Lead timeline.
+                  </p>
+                </div>
+              </label>
+
+              {manualConsentConfirmed && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-400 mb-1">
+                      Consent Source
+                    </label>
+                    <select
+                      value={manualConsentSource}
+                      onChange={(e) => setManualConsentSource(e.target.value)}
+                      className="w-full text-xs px-2 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-200"
+                    >
+                      <option value="web_inquiry_form">Web Inquiry Form Checkbox</option>
+                      <option value="lead_capture_form">Lead Capture / Registration</option>
+                      <option value="direct_phone_consent">Direct Phone / Verbal Opt-In</option>
+                      <option value="contract_agreement">Commercial Contract / Agreement</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-400 mb-1">
+                      Consent Evidence Note
+                    </label>
+                    <input
+                      type="text"
+                      value={manualConsentEvidence}
+                      onChange={(e) => setManualConsentEvidence(e.target.value)}
+                      placeholder="e.g. Lead signed opt-in form on 2026-11-09"
+                      className="w-full text-xs px-2 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                    />
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -689,7 +824,7 @@ export function SendWhatsAppTemplateModal({
               type="checkbox"
               checked={confirmed}
               onChange={(e) => setConfirmed(e.target.checked)}
-              disabled={!isTemplateApproved || isOptedOut || !isPhoneValid}
+              disabled={!isTemplateApproved || isOptedOut || !isPhoneValid || !isConsentAllowed}
               className="mt-0.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 disabled:opacity-50"
             />
             <span className="text-xs text-slate-600 dark:text-slate-400">

@@ -37,6 +37,10 @@ describe("Lead to WhatsApp Template Integration & Variable Resolver (Final Corre
     assignedToName: "Narasimha Rao",
     nextFollowUp: new Date("2026-11-15T11:30:00Z"),
     customFields: {
+      whatsapp_opt_in: true,
+      whatsapp_opt_in_source: "web_inquiry_form",
+      whatsapp_opt_in_at: "2026-11-09T10:00:00.000Z",
+      whatsapp_opt_in_evidence: "Lead checked WhatsApp consent box on web inquiry form",
       service: "AI CRM & WhatsApp Cloud API",
       appointment_date: "15th November 2026",
       appointment_time: "5:00 PM IST",
@@ -154,38 +158,147 @@ describe("Lead to WhatsApp Template Integration & Variable Resolver (Final Corre
     assert.strictEqual(res5.isValid, false);
   });
 
-  // 4. WhatsApp Opt-in Validation & Audit Trail
-  it("4. Blocks opted-out leads and verifies audit trail records", () => {
+  // 4A. WhatsApp Consent Engine: Missing consent fields are NEVER treated as consent
+  it("4A. WhatsApp Consent: Missing consent fields are never treated as consent and never set optInVerified=true", async () => {
+    const { evaluateWhatsAppConsent } = await import(
+      "../dist/services/lead-template-resolver.service.js"
+    );
+
+    const leadWithNoConsent = {
+      ...testLead,
+      customFields: {
+        service: "AI CRM",
+      },
+    };
+
+    // Outside 24-hour window: Utility template must be blocked
+    const resOutsideWindow = evaluateWhatsAppConsent(leadWithNoConsent, "lead_enquiry_ack", {
+      isCustomerWindowActive: false,
+    });
+    assert.strictEqual(resOutsideWindow.status, "MISSING_CONSENT");
+    assert.strictEqual(resOutsideWindow.isAllowedToSend, false);
+    assert.strictEqual(resOutsideWindow.optInVerified, false);
+    assert.ok(resOutsideWindow.rejectionReason.includes("requires explicit affirmative opt-in"));
+
+    // Inside 24-hour window: In-session utility response allowed, BUT optInVerified must still be false!
+    const resInsideWindow = evaluateWhatsAppConsent(leadWithNoConsent, "lead_enquiry_ack", {
+      isCustomerWindowActive: true,
+    });
+    assert.strictEqual(resInsideWindow.status, "MISSING_CONSENT");
+    assert.strictEqual(resInsideWindow.isAllowedToSend, true);
+    assert.strictEqual(resInsideWindow.optInVerified, false, "Must never mark optInVerified=true without evidence");
+
+    // Marketing template: ALWAYS blocked when consent is missing, even if 24h window is active!
+    const resMarketing = evaluateWhatsAppConsent(leadWithNoConsent, "follow_up_reminder", {
+      isCustomerWindowActive: true,
+    });
+    assert.strictEqual(resMarketing.status, "MISSING_CONSENT");
+    assert.strictEqual(resMarketing.isAllowedToSend, false, "Marketing templates require explicit opt-in even in window");
+    assert.strictEqual(resMarketing.optInVerified, false);
+    assert.strictEqual(resMarketing.templateCategory, "MARKETING");
+  });
+
+  // 4B. WhatsApp Consent Engine: Explicit Affirmative Opt-In
+  it("4B. WhatsApp Consent: Explicit affirmative opt-in preserves source, timestamp, evidence, and allows sending", async () => {
+    const { evaluateWhatsAppConsent } = await import(
+      "../dist/services/lead-template-resolver.service.js"
+    );
+
+    const res = evaluateWhatsAppConsent(testLead, "lead_enquiry_ack", {
+      isCustomerWindowActive: false,
+    });
+
+    assert.strictEqual(res.status, "OPTED_IN");
+    assert.strictEqual(res.isAllowedToSend, true);
+    assert.strictEqual(res.optInVerified, true);
+    assert.strictEqual(res.optInSource, "web_inquiry_form");
+    assert.strictEqual(res.optInTimestamp, "2026-11-09T10:00:00.000Z");
+    assert.strictEqual(res.optInEvidence, "Lead checked WhatsApp consent box on web inquiry form");
+
+    // Also works for Marketing templates with affirmative opt-in
+    const resMarketing = evaluateWhatsAppConsent(testLead, "brochure_document_share", {
+      isCustomerWindowActive: false,
+    });
+    assert.strictEqual(resMarketing.status, "OPTED_IN");
+    assert.strictEqual(resMarketing.isAllowedToSend, true);
+    assert.strictEqual(resMarketing.optInVerified, true);
+    assert.strictEqual(resMarketing.templateCategory, "MARKETING");
+  });
+
+  // 4C. WhatsApp Consent Engine: Explicit Opt-Out
+  it("4C. WhatsApp Consent: Explicit opt-out strictly blocks all six templates and prevents future sends", async () => {
+    const { evaluateWhatsAppConsent } = await import(
+      "../dist/services/lead-template-resolver.service.js"
+    );
+
     const optedOutLead = {
       ...testLead,
       customFields: {
         whatsapp_opt_in: false,
+        whatsapp_consent: "opt_out",
       },
     };
 
-    const checkOptIn = (contact) => {
-      const cf = contact.customFields || {};
-      const isOptedOut =
-        cf.whatsapp_opt_in === false ||
-        cf.whatsappOptIn === false ||
-        cf.opt_in === "no" ||
-        String(cf.whatsapp_consent || "").toLowerCase() === "opt_out";
-      if (isOptedOut) {
-        throw new Error("Cannot send WhatsApp message: Contact has explicitly opted out of WhatsApp communications.");
-      }
-      return {
-        optInVerified: true,
-        optInSource: "crm_lead_consent",
-        optInTimestamp: new Date().toISOString(),
-      };
+    const templates = [
+      "lead_enquiry_ack",
+      "appointment_confirmation",
+      "follow_up_reminder",
+      "brochure_document_share",
+      "payment_reminder",
+      "service_update",
+    ];
+
+    for (const tmpl of templates) {
+      // Must be blocked both inside and outside 24h window
+      const res1 = evaluateWhatsAppConsent(optedOutLead, tmpl, { isCustomerWindowActive: false });
+      assert.strictEqual(res1.status, "OPTED_OUT");
+      assert.strictEqual(res1.isAllowedToSend, false);
+      assert.strictEqual(res1.optInVerified, false);
+      assert.ok(res1.rejectionReason.includes("opted out"));
+
+      const res2 = evaluateWhatsAppConsent(optedOutLead, tmpl, { isCustomerWindowActive: true });
+      assert.strictEqual(res2.status, "OPTED_OUT");
+      assert.strictEqual(res2.isAllowedToSend, false);
+      assert.strictEqual(res2.optInVerified, false);
+    }
+  });
+
+  // 4D. WhatsApp Consent Engine: Agent-Recorded Consent with Evidence
+  it("4D. WhatsApp Consent: Agent-recorded affirmative consent requires verifiable evidence", async () => {
+    const { evaluateWhatsAppConsent } = await import(
+      "../dist/services/lead-template-resolver.service.js"
+    );
+
+    const leadWithoutConsent = {
+      ...testLead,
+      customFields: {},
     };
 
-    assert.throws(() => checkOptIn(optedOutLead), /Contact has explicitly opted out/);
+    // Case 1: Agent checks box but provides no evidence -> still rejected
+    const resNoEvidence = evaluateWhatsAppConsent(leadWithoutConsent, "follow_up_reminder", {
+      agentExplicitConsentConfirmation: {
+        confirmed: true,
+        source: "crm_phone_call",
+        evidence: "   ", // whitespace only
+      },
+    });
+    assert.strictEqual(resNoEvidence.status, "MISSING_CONSENT");
+    assert.strictEqual(resNoEvidence.isAllowedToSend, false);
+    assert.strictEqual(resNoEvidence.optInVerified, false);
 
-    const validAudit = checkOptIn(testLead);
-    assert.strictEqual(validAudit.optInVerified, true);
-    assert.strictEqual(validAudit.optInSource, "crm_lead_consent");
-    assert.ok(validAudit.optInTimestamp);
+    // Case 2: Agent provides valid affirmative consent with evidence -> accepted
+    const resWithEvidence = evaluateWhatsAppConsent(leadWithoutConsent, "follow_up_reminder", {
+      agentExplicitConsentConfirmation: {
+        confirmed: true,
+        source: "crm_phone_call",
+        evidence: "Customer verbally consented to follow-up over recorded call at 10:15 AM",
+      },
+    });
+    assert.strictEqual(resWithEvidence.status, "OPTED_IN");
+    assert.strictEqual(resWithEvidence.isAllowedToSend, true);
+    assert.strictEqual(resWithEvidence.optInVerified, true);
+    assert.strictEqual(resWithEvidence.optInSource, "crm_phone_call");
+    assert.ok(resWithEvidence.optInEvidence.includes("verbally consented"));
   });
 
   // 5. Verify All 6 WhatsApp Templates against CRM Fields
