@@ -656,16 +656,35 @@ class ApiClient {
   }
 
   // Mentor (AI Chat) endpoints
-  async sendMentorMessage(message: string, token: string) {
-    return this.request<{ message: unknown; usage?: unknown }>("/mentor/chat", {
+  async sendMentorMessage(
+    message: string,
+    token: string,
+    options?: {
+      sessionId?: string;
+      choices?: Record<string, string>;
+      confirmToken?: string;
+      locale?: string;
+    }
+  ) {
+    return this.request<{
+      message: unknown;
+      commandData?: unknown;
+      usage?: unknown;
+    }>("/mentor/chat", {
       method: "POST",
-      body: JSON.stringify({ message }),
+      body: JSON.stringify({
+        message,
+        sessionId: options?.sessionId,
+        choices: options?.choices,
+        confirmToken: options?.confirmToken,
+        locale: options?.locale,
+      }),
       token,
     });
   }
 
-  async getMentorHistory(token: string) {
-    return this.request<{ messages: unknown[] }>("/mentor/history", {
+  async getMentorHistory(token: string, limit: number = 50) {
+    return this.request<{ messages: unknown[] }>(`/mentor/history?limit=${limit}`, {
       method: "GET",
       token,
     });
@@ -691,6 +710,14 @@ class ApiClient {
     return this.request<{ inputs: Record<string, unknown>; result: unknown }>("/marketing/generate", {
       method: "POST",
       body: JSON.stringify(inputs),
+      token,
+      timeoutMs: 60_000,
+    });
+  }
+
+  async getMarketingHistory(token: string, limit: number = 20) {
+    return this.request<{ history?: unknown[]; items?: unknown[] }>(`/marketing/history?limit=${limit}`, {
+      method: "GET",
       token,
     });
   }
@@ -757,6 +784,7 @@ class ApiClient {
       status?: string;
       /** Filter which leads to assign (current assignee / "unassigned") */
       filterAssignedTo?: string;
+      leadAge?: "new" | "old" | "all";
       notes?: string;
       dryRun?: boolean;
       preview?: boolean;
@@ -1525,6 +1553,62 @@ class ApiClient {
       };
     }>("/integrations/whatsapp/send", body, token);
   }
+
+  async exchangeWhatsAppEmbeddedSignup(
+    body: {
+      code: string;
+      wabaId?: string;
+      phoneNumberId?: string;
+      appId?: string;
+      appSecret?: string;
+      configId?: string;
+    },
+    token?: string | null
+  ) {
+    return this.post<{
+      ok: boolean;
+      coexistenceActive?: boolean;
+      integration?: Record<string, unknown>;
+      details?: Record<string, unknown>;
+    }>("/integrations/whatsapp/embedded-signup/exchange", body, token);
+  }
+
+  async discoverWabaPhones(
+    body: {
+      accessToken?: string;
+      wabaId: string;
+      targetNumber?: string;
+    },
+    token?: string | null
+  ) {
+    return this.post<{
+      ok: boolean;
+      phoneNumbers?: Array<{
+        id: string;
+        displayPhoneNumber: string;
+        verifiedName?: string | null;
+        qualityRating?: string | null;
+        status?: string | null;
+      }>;
+      matchedNumber?: {
+        id: string;
+        displayPhoneNumber: string;
+        verifiedName?: string | null;
+      } | null;
+    }>("/integrations/whatsapp/discover-phone", body, token);
+  }
+
+  async getWhatsAppDiagnostics(token?: string | null) {
+    return this.get<{
+      status: string;
+      configured: boolean;
+      isCoexistence: boolean;
+      wabaId?: string;
+      phoneNumberId?: string;
+      phoneDisplay?: string | null;
+      checks: Array<{ name: string; passed: boolean; detail: string; warning?: boolean }>;
+    }>("/integrations/whatsapp/diagnostics", token);
+  }
   async listMediaKits(token?: string | null) {
     return this.get<{ kits: Array<Record<string, unknown>> }>("/media/kits", token);
   }
@@ -1688,6 +1772,7 @@ class ApiClient {
       assignedTo?: string;
       unreadOnly?: boolean;
       label?: string;
+      temperature?: string;
       page?: number;
       pageSize?: number;
     }
@@ -1698,10 +1783,65 @@ class ApiClient {
     if (q?.assignedTo) params.set("assignedTo", q.assignedTo);
     if (q?.unreadOnly) params.set("unreadOnly", "1");
     if (q?.label) params.set("label", q.label);
+    if (q?.temperature) params.set("temperature", q.temperature);
     if (q?.page) params.set("page", String(q.page));
     if (q?.pageSize) params.set("pageSize", String(q.pageSize));
     const qs = params.toString() ? `?${params}` : "";
     return this.get<Record<string, unknown>>(`/whatsapp/conversations${qs}`, token);
+  }
+
+  async updateWaContact(id: string, body: Record<string, unknown>, token?: string | null) {
+    return this.request<Record<string, unknown>>(`/whatsapp/conversations/${id}/contact`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+      token: token ?? undefined,
+    });
+  }
+
+  async saveWaContact(id: string, body: Record<string, unknown>, token?: string | null) {
+    return this.post<Record<string, unknown>>(`/whatsapp/conversations/${id}/save-contact`, body, token);
+  }
+
+  async convertWaLead(id: string, token?: string | null) {
+    return this.post<Record<string, unknown>>(`/whatsapp/conversations/${id}/convert-lead`, {}, token);
+  }
+
+  async setWaTemperature(id: string, temperature: "HOT" | "WARM" | "COLD" | "NONE" | string, token?: string | null) {
+    return this.post<Record<string, unknown>>(`/whatsapp/conversations/${id}/temperature`, { temperature }, token);
+  }
+
+  async archiveWaConversation(id: string, archive = true, token?: string | null) {
+    return this.post<Record<string, unknown>>(`/whatsapp/conversations/${id}/archive`, { archive }, token);
+  }
+
+  async clearWaChatHistory(id: string, token?: string | null) {
+    return this.post<Record<string, unknown>>(`/whatsapp/conversations/${id}/clear-history`, {}, token);
+  }
+
+  async setWaReadState(id: string, unread: boolean, token?: string | null) {
+    return this.post<Record<string, unknown>>(`/whatsapp/conversations/${id}/read-state`, { unread }, token);
+  }
+
+  async blockWaContact(id: string, block: boolean, token?: string | null) {
+    return this.post<Record<string, unknown>>(`/whatsapp/conversations/${id}/block`, { block }, token);
+  }
+
+  async deleteWaContact(id: string, token?: string | null) {
+    return this.request<Record<string, unknown>>(`/whatsapp/conversations/${id}/contact`, {
+      method: "DELETE",
+      token: token ?? undefined,
+    });
+  }
+
+  async restoreWaContact(id: string, token?: string | null) {
+    return this.post<Record<string, unknown>>(`/whatsapp/conversations/${id}/restore-contact`, {}, token);
+  }
+
+  async deleteWaConversation(id: string, token?: string | null) {
+    return this.request<Record<string, unknown>>(`/whatsapp/conversations/${id}`, {
+      method: "DELETE",
+      token: token ?? undefined,
+    });
   }
 
   async waSetLabels(id: string, labels: string[], token?: string | null) {
@@ -1852,8 +1992,7 @@ class ApiClient {
       token
     );
   }
-
-  async waListTemplates(token?: string | null) {
+async waListTemplates(token?: string | null) {
     return this.get<{
       metaTemplates: Array<{
         id: string;
@@ -2099,10 +2238,12 @@ class ApiClient {
 
 
 
-  async get<T>(endpoint: string, token?: string | null) {
+  async get<T>(endpoint: string, token?: string | null, opts?: { headers?: HeadersInit; timeoutMs?: number }) {
     return this.request<T>(endpoint, {
       method: "GET",
       token: token ?? undefined,
+      headers: opts?.headers,
+      timeoutMs: opts?.timeoutMs,
     });
   }
 
@@ -2110,12 +2251,22 @@ class ApiClient {
     endpoint: string,
     body: unknown,
     token?: string | null,
-    opts?: { timeoutMs?: number }
+    opts?: { headers?: HeadersInit; timeoutMs?: number }
   ) {
     return this.request<T>(endpoint, {
       method: "POST",
       body: JSON.stringify(body),
       token: token ?? undefined,
+      headers: opts?.headers,
+      timeoutMs: opts?.timeoutMs,
+    });
+  }
+
+  async delete<T>(endpoint: string, token?: string | null, opts?: { headers?: HeadersInit; timeoutMs?: number }) {
+    return this.request<T>(endpoint, {
+      method: "DELETE",
+      token: token ?? undefined,
+      headers: opts?.headers,
       timeoutMs: opts?.timeoutMs,
     });
   }
