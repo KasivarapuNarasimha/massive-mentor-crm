@@ -72,7 +72,7 @@ test("professional 10 users per year is 72000 plus 18 percent GST", () => {
   assert.notEqual(q.unitPrice, 6480);
 });
 
-test("setup fee is 30000 plus GST and is added once on a new checkout", () => {
+test("setup fee is 30000 without GST and is added once on a first checkout", () => {
   const q = quoteSaasCharge({
     planCode: "starter_monthly",
     userCount: 3,
@@ -83,10 +83,10 @@ test("setup fee is 30000 plus GST and is added once on a new checkout", () => {
   assert.equal(q.setupFee, 30000);
   assert.equal(q.lines[1].description.includes("setup"), true);
   assert.equal(q.lines[1].amount, 30000);
-  assert.equal(Math.round(30000 * 0.18 * 100) / 100, 5400);
-  assert.equal(q.taxable, 30900);
-  assert.equal(q.gst, 5562);
-  assert.equal(q.total, 36462);
+  // 18% GST applies ONLY to the subscription amount (900 * 0.18 = 162)
+  assert.equal(q.taxable, 900);
+  assert.equal(q.gst, 162);
+  assert.equal(q.total, 31062);
 });
 
 test("a paid setup flag keeps the next checkout free of setup", () => {
@@ -165,8 +165,9 @@ test("setup is not discounted and historical invoice lines stay untouched", () =
   });
   assert.equal(q.subscriptionBase, 900);
   assert.equal(q.setupFee, 30000);
-  assert.equal(q.taxable, 30000);
-  assert.equal(q.gst, 5400);
+  assert.equal(q.taxable, 0);
+  assert.equal(q.gst, 0);
+  assert.equal(q.total, 30000);
   const old = invoiceLinesFromMetadata(
     { planCode: "starter_monthly", basePrice: 1499 },
     { description: "Starter Monthly", amount: 1768.82 }
@@ -230,18 +231,18 @@ test("coupon discount and GST stay on paise and the Razorpay paise match the tot
   assert.equal(Math.round(q.total * 100), 95580);
   assert.equal(q.lines.reduce((sum, line) => sum + line.amount, 0) - q.discountAmount, q.taxable);
   const withSetup = quote("starter_monthly", 3, { setupFeePaid: false });
-  assert.equal(Math.round(withSetup.total * 100), 3646200);
-  assert.equal(withSetup.total, Math.round((withSetup.taxable + withSetup.gst) * 100) / 100);
+  assert.equal(Math.round(withSetup.total * 100), 3106200);
+  assert.equal(withSetup.total, Math.round((withSetup.taxable + withSetup.setupFee + withSetup.gst) * 100) / 100);
 });
 
-test("downgrade still prices setup once, and a deferred activation records it", () => {
+test("downgrade never prices setup, keeping it zero on plan changes", () => {
   const first = quoteSaasCharge({
     planCode: "starter_monthly",
     userCount: 3,
     purpose: "downgrade",
     setupFeePaid: false,
   });
-  assert.equal(first.setupFee, 30000);
+  assert.equal(first.setupFee, 0);
   const again = quoteSaasCharge({
     planCode: "starter_monthly",
     userCount: 3,

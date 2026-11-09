@@ -31,7 +31,7 @@ function load(file) {
 const pricing = load(path.resolve(__dirname, "../src/services/saas-pricing.ts"));
 const razorpayAmount = load(path.resolve(__dirname, "../src/services/razorpay-amount.ts"));
 
-test("Starter monthly 3 users fresh checkout generates exact 3646200 paise with setup fee and 18% GST", () => {
+test("Starter monthly 3 users fresh checkout generates exact 3106200 paise with setup fee and 18% GST on subscription only", () => {
   const quote = pricing.quoteSaasCharge({
     planCode: "starter_monthly",
     purpose: "checkout",
@@ -42,21 +42,21 @@ test("Starter monthly 3 users fresh checkout generates exact 3646200 paise with 
   // Base: 3 users * 300 = 900
   assert.equal(quote.unitPrice, 300);
   assert.equal(quote.subscriptionBase, 900);
-  // Setup fee: 30000
+  // Setup fee: 30000 (without GST)
   assert.equal(quote.setupFee, 30000);
-  // Taxable: 30900
-  assert.equal(quote.taxable, 30900);
-  // GST 18%: 5562
-  assert.equal(quote.gst, 5562);
-  // Total: 36462
-  assert.equal(quote.total, 36462);
+  // Taxable: 900 (GST applies ONLY to subscription)
+  assert.equal(quote.taxable, 900);
+  // GST 18%: 162
+  assert.equal(quote.gst, 162);
+  // Total: 900 + 30000 + 162 = 31062
+  assert.equal(quote.total, 31062);
 
   // Exact paise for Razorpay order
   const paise = razorpayAmount.orderAmountPaise(quote.total);
-  assert.equal(paise, 3646200);
+  assert.equal(paise, 3106200);
 });
 
-test("Professional monthly 10 users fresh checkout generates exact 4248000 paise with setup fee and 18% GST", () => {
+test("Professional monthly 10 users fresh checkout generates exact 3708000 paise with setup fee and 18% GST on subscription only", () => {
   const quote = pricing.quoteSaasCharge({
     planCode: "professional_monthly",
     purpose: "checkout",
@@ -67,17 +67,17 @@ test("Professional monthly 10 users fresh checkout generates exact 4248000 paise
   // Base: 10 users * 600 = 6000
   assert.equal(quote.unitPrice, 600);
   assert.equal(quote.subscriptionBase, 6000);
-  // Setup fee: 30000
+  // Setup fee: 30000 (without GST)
   assert.equal(quote.setupFee, 30000);
-  // Taxable: 36000
-  assert.equal(quote.taxable, 36000);
-  // GST 18%: 6480
-  assert.equal(quote.gst, 6480);
-  // Total: 42480
-  assert.equal(quote.total, 42480);
+  // Taxable: 6000 (GST applies ONLY to subscription)
+  assert.equal(quote.taxable, 6000);
+  // GST 18%: 1080
+  assert.equal(quote.gst, 1080);
+  // Total: 6000 + 30000 + 1080 = 37080
+  assert.equal(quote.total, 37080);
 
   const paise = razorpayAmount.orderAmountPaise(quote.total);
-  assert.equal(paise, 4248000);
+  assert.equal(paise, 3708000);
 });
 
 test("Renewal for existing subscription skips setup fee and generates exact monthly subscription amount", () => {

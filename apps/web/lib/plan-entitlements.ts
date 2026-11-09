@@ -135,6 +135,7 @@ export function quotePlanDisplay(input: {
   userCount: number;
   setupFeePaid: boolean;
   purpose: string;
+  existingPaidSubscription?: boolean;
 }): {
   unitPrice: number;
   subscriptionBase: number;
@@ -146,10 +147,15 @@ export function quotePlanDisplay(input: {
   const users = Math.max(1, Math.floor(input.userCount));
   const unitPrice = perUserUnit(input.tier, input.cycle);
   const subscriptionBase = Math.round(users * unitPrice * 100) / 100;
-  const setupFee = input.purpose !== "renewal" && !input.setupFeePaid ? SETUP_FEE_INR : 0;
-  const taxable = Math.round((subscriptionBase + setupFee) * 100) / 100;
+  const isFirstPurchase =
+    !input.setupFeePaid &&
+    !input.existingPaidSubscription &&
+    (input.purpose === "checkout" || input.purpose === "retry");
+  const setupFee = isFirstPurchase ? SETUP_FEE_INR : 0;
+  // 18% GST applies ONLY to the subscription amount. Setup fee is added without GST.
+  const taxable = subscriptionBase;
   const gst = Math.round(taxable * GST_RATE * 100) / 100;
-  const total = Math.round((taxable + gst) * 100) / 100;
+  const total = Math.round((subscriptionBase + setupFee + gst) * 100) / 100;
   return { unitPrice, subscriptionBase, setupFee, taxable, gst, total };
 }
 

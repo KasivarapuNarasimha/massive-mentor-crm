@@ -589,6 +589,9 @@ export default function BillingPage() {
 
   const biz = data?.business;
   const access = data?.access;
+  const hasActivePaidSub =
+    (!access?.isTrial && biz?.planStatus === "active") ||
+    (data?.payments || []).some((p) => p.status === "paid");
 
   const filteredPlans = useMemo(() => {
     const list = (data?.plans || []).filter(
@@ -965,7 +968,7 @@ export default function BillingPage() {
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">
             Prices are per user. Annual billing is 12 × the monthly rate, with no extra discount.
-            One-time setup, onboarding and technical training is {formatCurrency(SETUP_FEE_INR, "INR")} + 18% GST, charged once.
+            One-time setup, onboarding and technical training is {formatCurrency(SETUP_FEE_INR, "INR")}, charged once (18% GST applies to subscription only).
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
@@ -1043,7 +1046,7 @@ export default function BillingPage() {
           const selectedUsers = rawUsers;
           const unitPrice =
             family === "enterprise" ? 0 : perUserUnit(family, cycle);
-          const hasSetupFee = !biz?.setupFeePaid;
+          const hasSetupFee = !biz?.setupFeePaid && !hasActivePaidSub && purpose === "checkout";
           const offer =
             family === "enterprise" || !isValidUserCount
               ? null
@@ -1053,6 +1056,7 @@ export default function BillingPage() {
                   userCount: rawUsers,
                   setupFeePaid: !!biz?.setupFeePaid,
                   purpose,
+                  existingPaidSubscription: !!hasActivePaidSub,
                 });
 
           let ctaLabel = "Subscribe";
@@ -1161,9 +1165,9 @@ export default function BillingPage() {
                       </p>
                     )}
                     <p className="mt-1 text-xs text-muted-foreground">
-                      + 18% GST
+                      + 18% GST (subscription)
                       {hasSetupFee
-                        ? ` · one-time setup ${formatCurrency(SETUP_FEE_INR, p.currency)} + 18% GST`
+                        ? ` · one-time setup ${formatCurrency(SETUP_FEE_INR, p.currency)}`
                         : " · setup fee already paid"}
                     </p>
                   </>
@@ -1636,7 +1640,7 @@ export default function BillingPage() {
                 </span>
               </li>
               <li className="flex justify-between gap-3">
-                <span>GST 18%</span>
+                <span>GST 18% (subscription)</span>
                 <span className="tabular-nums text-foreground">
                   {formatCurrency(confirm.gst, confirm.plan.currency)}
                 </span>
@@ -1649,7 +1653,7 @@ export default function BillingPage() {
               </li>
             </ul>
             <p className="mt-1 text-xs text-muted-foreground">
-              Calculated by the server. GST is added separately. A paid setup fee is not charged again.
+              Calculated by the server. 18% GST applies to the subscription amount. Setup fee is ₹30,000 without GST and is never charged again once paid.
             </p>
             <div className="mt-5 rounded-md border border-border bg-background/50 p-4">
               <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2">

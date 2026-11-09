@@ -416,6 +416,15 @@ export async function createCheckoutOrder(
   const resolved = await resolveCheckoutQuote(userId, planCode, opts);
   const { businessId, purpose, plan, quote, couponId, couponMeta, amountPaise } = resolved;
 
+  // Cancel any stale 'created' orders for this business to prevent concurrent duplicate orders
+  await prisma.billingPayment.updateMany({
+    where: {
+      businessId,
+      status: "created",
+    },
+    data: { status: "cancelled" },
+  });
+
   if (opts?.previousPaymentId) {
     await prisma.billingPayment.updateMany({
       where: {
