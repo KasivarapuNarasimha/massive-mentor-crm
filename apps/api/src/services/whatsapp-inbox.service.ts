@@ -6,7 +6,7 @@ import { prisma } from "../lib/prisma.js";
 import { getUserBusinessId } from "./field-engine.service.js";
 import { resolveActorRole } from "./tenant-scope.service.js";
 import { getAIService } from "./ai.service.js";
-import { sendWhatsAppCloudMessage } from "./whatsapp.service.js";
+import { sendWhatsAppCloudMessage, isCustomerWindowOpen } from "./whatsapp.service.js";
 import { notifyUser } from "./notification.service.js";
 import { recordAudit } from "./audit.service.js";
 import { toMoneyNumber } from "../lib/money.js";
@@ -499,6 +499,11 @@ export async function getConversation(userId: string, conversationId: string) {
       assignedToUserId: conv.assignedToUserId,
       assignedToName: convAssignee?.name || convAssignee?.email || null,
       lastMessageAt: conv.lastMessageAt?.toISOString() || null,
+      lastInboundAt: conv.lastInboundAt?.toISOString() || null,
+      isWindowOpen: isCustomerWindowOpen(conv.lastInboundAt),
+      windowExpiresAt: conv.lastInboundAt
+        ? new Date(conv.lastInboundAt.getTime() + 24 * 60 * 60 * 1000).toISOString()
+        : null,
       aiSummary: conv.aiSummary,
       aiSummaryAt: conv.aiSummaryAt?.toISOString() || null,
     },
@@ -585,10 +590,25 @@ export async function listMessages(
   };
 }
 
+export type SendConversationMessageInput =
+  | string
+  | {
+      body?: string;
+      templateName?: string;
+      templateLanguage?: string;
+      templateParams?: string[];
+      templateHeader?: {
+        type: "document" | "image" | "text";
+        document?: { id?: string; link?: string; filename?: string };
+        image?: { id?: string; link?: string };
+        text?: string;
+      };
+    };
+
 export async function sendConversationMessage(
   userId: string,
   conversationId: string,
-  body: string
+  input: SendConversationMessageInput
 ) {
   const businessId = await requireBusiness(userId);
   const scope = await conversationScopeWhere(userId, businessId);
@@ -596,8 +616,15 @@ export async function sendConversationMessage(
     where: { id: conversationId, ...(scope as object) } as never,
   });
   if (!conv) throw new Error("Conversation not found");
-  const text = String(body || "").trim();
-  if (!text) throw new Error("Message is required");
+
+  const isObj = typeof input === "object" && input !== null;
+  const text = isObj ? String(input.body || "").trim() : String(input || "").trim();
+  const templateName = isObj ? input.templateName : undefined;
+  const templateLanguage = isObj ? input.templateLanguage : undefined;
+  const templateParams = isObj ? input.templateParams : undefined;
+  const templateHeader = isObj ? input.templateHeader : undefined;
+
+  if (!templateName && !text) throw new Error("Message body or template is required");
   if (text.length > 4096) throw new Error("Message too long (max 4096)");
 
   const record = await sendWhatsAppCloudMessage({
@@ -605,6 +632,11 @@ export async function sendConversationMessage(
     to: conv.phone,
     body: text,
     contactId: conv.contactId || undefined,
+    templateName,
+    templateLanguage,
+    templateParams,
+    templateHeader,
+    lastInboundAt: conv.lastInboundAt,
   });
 
   // Ensure conversation link (sendWhatsApp also creates message)
@@ -614,7 +646,7 @@ export async function sendConversationMessage(
     phone: conv.phone,
     contactId: conv.contactId,
     direction: "outbound",
-    body: text,
+    body: record.body,
     messageId: record.id,
   });
 
@@ -625,6 +657,7 @@ export async function sendConversationMessage(
     status: record.status,
     createdAt: record.createdAt.toISOString(),
     waMessageId: record.waMessageId,
+    templateName: record.templateName,
   };
 }
 

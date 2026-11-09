@@ -400,6 +400,8 @@ export async function sendWhatsAppMedia(req: AuthenticatedRequest, res: Response
       assetIds: Array.isArray(req.body?.assetIds) ? (req.body.assetIds as string[]) : [],
       caption: typeof req.body?.caption === "string" ? req.body.caption : undefined,
       kitId: req.body?.kitId ? String(req.body.kitId) : undefined,
+      templateName: req.body?.templateName ? String(req.body.templateName) : undefined,
+      templateParams: Array.isArray(req.body?.templateParams) ? req.body.templateParams.map(String) : undefined,
     });
     res.json({ success: true, data });
   } catch (e: unknown) {

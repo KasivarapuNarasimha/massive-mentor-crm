@@ -56,11 +56,16 @@ export async function sendMessage(req: AuthenticatedRequest, res: Response) {
   try {
     if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-    const data = await inbox.sendConversationMessage(
-      req.user.id,
-      id,
-      String(req.body?.body || req.body?.text || "")
-    );
+    const input = req.body?.templateName
+      ? {
+          body: req.body.body,
+          templateName: req.body.templateName,
+          templateLanguage: req.body.templateLanguage,
+          templateParams: req.body.templateParams,
+          templateHeader: req.body.templateHeader,
+        }
+      : String(req.body?.body || req.body?.text || "");
+    const data = await inbox.sendConversationMessage(req.user.id, id, input);
     res.json({ success: true, data });
   } catch (e: unknown) {
     const message = e instanceof Error ? e.message : "Failed";
@@ -482,6 +487,44 @@ export async function enterpriseAnalytics(req: AuthenticatedRequest, res: Respon
     res.json({ success: true, data });
   } catch (e: unknown) {
     const message = e instanceof Error ? e.message : "Failed";
+    res.status(errStatus(message)).json({ success: false, error: message });
+  }
+}
+
+export async function listTemplates(req: AuthenticatedRequest, res: Response) {
+  try {
+    if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
+    const { listTemplatesFromMeta } = await import("../services/whatsapp-template.service.js");
+    const data = await listTemplatesFromMeta(req.user.id);
+    res.json({ success: true, data });
+  } catch (e: unknown) {
+    const message = e instanceof Error ? e.message : "Failed to list templates";
+    res.status(errStatus(message)).json({ success: false, error: message });
+  }
+}
+
+export async function getCatalogTemplates(req: AuthenticatedRequest, res: Response) {
+  try {
+    if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
+    const { getCatalogTemplates: getCatalog } = await import("../services/whatsapp-template.service.js");
+    const data = getCatalog();
+    res.json({ success: true, data });
+  } catch (e: unknown) {
+    const message = e instanceof Error ? e.message : "Failed to get template catalog";
+    res.status(errStatus(message)).json({ success: false, error: message });
+  }
+}
+
+export async function previewTemplate(req: AuthenticatedRequest, res: Response) {
+  try {
+    if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
+    const { renderTemplatePreview } = await import("../services/whatsapp-template.service.js");
+    const name = String(req.body?.name || req.body?.templateName || "");
+    const params = Array.isArray(req.body?.params) ? req.body.params.map(String) : [];
+    const data = renderTemplatePreview(name, params);
+    res.json({ success: true, data });
+  } catch (e: unknown) {
+    const message = e instanceof Error ? e.message : "Failed to preview template";
     res.status(errStatus(message)).json({ success: false, error: message });
   }
 }

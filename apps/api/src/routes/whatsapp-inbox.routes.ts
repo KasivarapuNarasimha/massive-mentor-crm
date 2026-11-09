@@ -33,6 +33,9 @@ import {
   listBroadcasts,
   createBroadcast,
   enterpriseAnalytics,
+  listTemplates,
+  getCatalogTemplates,
+  previewTemplate,
 } from "../controllers/whatsapp-inbox.controller.js";
 
 const router: Router = Router();
@@ -48,6 +51,9 @@ router.get("/sla", slaGet);
 router.patch("/sla", slaUpdate);
 router.get("/broadcasts", listBroadcasts);
 router.post("/broadcasts", createBroadcast);
+router.get("/templates", listTemplates);
+router.get("/templates/catalog", getCatalogTemplates);
+router.post("/templates/preview", previewTemplate);
 
 router.get("/conversations", listConversations);
 router.post("/conversations/open", openForContact);
