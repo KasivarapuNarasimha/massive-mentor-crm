@@ -77,6 +77,9 @@ export function decideCapturedActivation(input: {
   if (!input.paymentFound) {
     return { activate: false, duplicate: false, reason: "invalid" };
   }
+  if (input.paymentStatus === "cancelled") {
+    return { activate: false, duplicate: false, reason: "cancelled" };
+  }
   if (input.paymentStatus === "paid" && input.activated) {
     return { activate: false, duplicate: true, reason: "already_activated" };
   }

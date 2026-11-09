@@ -414,9 +414,34 @@ export async function previewCheckout(
   return breakdownOf(await resolveCheckoutQuote(userId, planCode, opts));
 }
 
+const businessCheckoutQueues = new Map<string, Promise<unknown>>();
+
+export async function withBusinessCheckoutLock<T>(
+  businessId: string,
+  task: () => Promise<T>
+): Promise<T> {
+  const current = businessCheckoutQueues.get(businessId) || Promise.resolve();
+  let release!: () => void;
+  const next = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  businessCheckoutQueues.set(businessId, current.then(() => next, () => next));
+  await current;
+  try {
+    return await task();
+  } finally {
+    release();
+    if (businessCheckoutQueues.get(businessId) === next) {
+      businessCheckoutQueues.delete(businessId);
+    }
+  }
+}
+
 /**
- * Create a NEW Razorpay order (never reuse old orders on retry).
- * The preview and this order use the same quote.
+ * Create a Razorpay order with strict concurrency protection.
+ * Simultaneous requests for the same business are serialized;
+ * rapid duplicate checkout attempts reuse the single active valid order,
+ * while superseding orders cancel prior open orders.
  */
 export async function createCheckoutOrder(
   userId: string,
@@ -429,134 +454,186 @@ export async function createCheckoutOrder(
   const resolved = await resolveCheckoutQuote(userId, planCode, opts);
   const { businessId, purpose, plan, quote, couponId, couponMeta, amountPaise } = resolved;
 
-  // Cancel any stale 'created' orders for this business to prevent concurrent duplicate orders
-  await prisma.billingPayment.updateMany({
-    where: {
-      businessId,
-      status: "created",
-    },
-    data: { status: "cancelled" },
-  });
+  return withBusinessCheckoutLock(businessId, async () => {
+    // Check if an identical active order was created within the last 2 minutes
+    // (Prevents duplicate Razorpay order creation on rapid double-clicks / concurrent requests)
+    if (!opts?.previousPaymentId) {
+      const activePending = await prisma.billingPayment.findFirst({
+        where: {
+          businessId,
+          status: "created",
+          planId: plan.id,
+          amount: quote.total,
+          razorpayOrderId: { not: null },
+          createdAt: { gte: new Date(Date.now() - 2 * 60 * 1000) },
+        },
+        orderBy: { createdAt: "desc" },
+      });
+      if (activePending && activePending.razorpayOrderId) {
+        const priced = breakdownOf(resolved);
+        return {
+          keyId: env.RAZORPAY_KEY_ID,
+          orderId: activePending.razorpayOrderId,
+          amount: amountPaise,
+          currency: priced.currency,
+          paymentId: activePending.id,
+          invoiceNumber: activePending.invoiceNumber || "",
+          purpose,
+          plan: {
+            id: plan.id,
+            code: plan.code,
+            name: plan.name,
+            price: quote.subscriptionBase,
+            unitPrice: priced.unitPrice,
+            userCount: priced.userCount,
+            setupFee: priced.setupFee,
+            subscriptionBase: priced.subscriptionBase,
+            gst: priced.gst,
+            total: priced.total,
+            discountAmount: priced.discountAmount + priced.prorationCredit,
+            couponDiscount: priced.discountAmount,
+            prorationCredit: priced.prorationCredit,
+            billingCycle: plan.billingCycle,
+            pricingVersion: priced.pricingVersion,
+          },
+          prefill: {
+            name: resolved.prefillName,
+            email: resolved.prefillEmail,
+          },
+          businessName: resolved.businessName,
+        };
+      }
+    }
 
-  if (opts?.previousPaymentId) {
+    // Cancel any stale 'created' orders for this business to ensure only one active order survives
     await prisma.billingPayment.updateMany({
       where: {
-        id: opts.previousPaymentId,
         businessId,
-        status: { in: ["created", "authorized", "failed"] },
+        status: "created",
       },
       data: { status: "cancelled" },
     });
-  }
 
-  const invoiceNumber = await nextInvoiceNumber();
-  const payment = await prisma.billingPayment.create({
-    data: {
-      businessId,
-      userId,
-      planId: plan.id,
-      couponId,
-      billingCycle: plan.billingCycle,
-      amount: quote.total,
-      gst: quote.gst,
-      discountAmount: quote.discountAmount + quote.prorationCredit,
-      currency: plan.currency || "INR",
-      invoiceNumber,
-      status: "created",
-      purpose,
-      metadata: {
-        pricingVersion: quote.pricingVersion,
-        planCode: plan.code,
-        userCount: quote.userCount,
-        unitPrice: quote.unitPrice,
-        subscriptionBase: quote.subscriptionBase,
-        setupFee: quote.setupFee,
-        basePrice: quote.subscriptionBase,
-        prorationCredit: quote.prorationCredit,
-        discountAmount: quote.discountAmount,
-        expectedAmountPaise: amountPaise,
-        lines: quote.lines,
-        ...couponMeta,
-      },
-    },
-  });
+    if (opts?.previousPaymentId) {
+      await prisma.billingPayment.updateMany({
+        where: {
+          id: opts.previousPaymentId,
+          businessId,
+          status: { in: ["created", "authorized", "failed"] },
+        },
+        data: { status: "cancelled" },
+      });
+    }
 
-  // Coupon redemption is deferred until webhook activation (prevents burning codes on abandon)
-
-  const auth = Buffer.from(
-    `${env.RAZORPAY_KEY_ID}:${env.RAZORPAY_KEY_SECRET}`
-  ).toString("base64");
-
-  const orderRes = await fetch("https://api.razorpay.com/v1/orders", {
-    method: "POST",
-    headers: {
-      Authorization: `Basic ${auth}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      amount: amountPaise,
-      currency: plan.currency || "INR",
-      receipt: payment.id.slice(0, 40),
-      notes: {
+    const invoiceNumber = await nextInvoiceNumber();
+    const payment = await prisma.billingPayment.create({
+      data: {
         businessId,
-        planCode: plan.code,
-        paymentId: payment.id,
+        userId,
+        planId: plan.id,
+        couponId,
+        billingCycle: plan.billingCycle,
+        amount: quote.total,
+        gst: quote.gst,
+        discountAmount: quote.discountAmount + quote.prorationCredit,
+        currency: plan.currency || "INR",
         invoiceNumber,
+        status: "created",
         purpose,
+        metadata: {
+          pricingVersion: quote.pricingVersion,
+          planCode: plan.code,
+          userCount: quote.userCount,
+          unitPrice: quote.unitPrice,
+          subscriptionBase: quote.subscriptionBase,
+          setupFee: quote.setupFee,
+          basePrice: quote.subscriptionBase,
+          prorationCredit: quote.prorationCredit,
+          discountAmount: quote.discountAmount,
+          expectedAmountPaise: amountPaise,
+          lines: quote.lines,
+          ...couponMeta,
+        },
       },
-    }),
-  });
+    });
 
-  const orderJson = (await orderRes.json()) as {
-    id?: string;
-    error?: { description?: string };
-  };
+    // Coupon redemption is deferred until webhook activation (prevents burning codes on abandon)
 
-  if (!orderRes.ok || !orderJson.id) {
+    const auth = Buffer.from(
+      `${env.RAZORPAY_KEY_ID}:${env.RAZORPAY_KEY_SECRET}`
+    ).toString("base64");
+
+    const orderRes = await fetch("https://api.razorpay.com/v1/orders", {
+      method: "POST",
+      headers: {
+        Authorization: `Basic ${auth}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        amount: amountPaise,
+        currency: plan.currency || "INR",
+        receipt: payment.id.slice(0, 40),
+        notes: {
+          businessId,
+          planCode: plan.code,
+          paymentId: payment.id,
+          invoiceNumber,
+          purpose,
+        },
+      }),
+    });
+
+    const orderJson = (await orderRes.json()) as {
+      id?: string;
+      error?: { description?: string };
+    };
+
+    if (!orderRes.ok || !orderJson.id) {
+      await prisma.billingPayment.update({
+        where: { id: payment.id },
+        data: { status: "failed", metadata: { error: orderJson } },
+      });
+      throw new Error(orderJson.error?.description || "Failed to create Razorpay order");
+    }
+
     await prisma.billingPayment.update({
       where: { id: payment.id },
-      data: { status: "failed", metadata: { error: orderJson } },
+      data: { razorpayOrderId: orderJson.id },
     });
-    throw new Error(orderJson.error?.description || "Failed to create Razorpay order");
-  }
 
-  await prisma.billingPayment.update({
-    where: { id: payment.id },
-    data: { razorpayOrderId: orderJson.id },
+    const priced = breakdownOf(resolved);
+    return {
+      keyId: env.RAZORPAY_KEY_ID,
+      orderId: orderJson.id,
+      amount: amountPaise,
+      currency: priced.currency,
+      paymentId: payment.id,
+      invoiceNumber,
+      purpose,
+      plan: {
+        id: plan.id,
+        code: plan.code,
+        name: plan.name,
+        price: quote.subscriptionBase,
+        unitPrice: priced.unitPrice,
+        userCount: priced.userCount,
+        setupFee: priced.setupFee,
+        subscriptionBase: priced.subscriptionBase,
+        gst: priced.gst,
+        total: priced.total,
+        discountAmount: priced.discountAmount + priced.prorationCredit,
+        couponDiscount: priced.discountAmount,
+        prorationCredit: priced.prorationCredit,
+        billingCycle: plan.billingCycle,
+        pricingVersion: priced.pricingVersion,
+      },
+      prefill: {
+        name: resolved.prefillName,
+        email: resolved.prefillEmail,
+      },
+      businessName: resolved.businessName,
+    };
   });
-
-  const priced = breakdownOf(resolved);
-  return {
-    keyId: env.RAZORPAY_KEY_ID,
-    orderId: orderJson.id,
-    amount: amountPaise,
-    currency: priced.currency,
-    paymentId: payment.id,
-    invoiceNumber,
-    purpose,
-    plan: {
-      id: plan.id,
-      code: plan.code,
-      name: plan.name,
-      price: quote.subscriptionBase,
-      unitPrice: priced.unitPrice,
-      userCount: priced.userCount,
-      setupFee: priced.setupFee,
-      subscriptionBase: priced.subscriptionBase,
-      gst: priced.gst,
-      total: priced.total,
-      discountAmount: priced.discountAmount + priced.prorationCredit,
-      couponDiscount: priced.discountAmount,
-      prorationCredit: priced.prorationCredit,
-      billingCycle: plan.billingCycle,
-      pricingVersion: priced.pricingVersion,
-    },
-    prefill: {
-      name: resolved.prefillName,
-      email: resolved.prefillEmail,
-    },
-    businessName: resolved.businessName,
-  };
 }
 
 async function lookupRazorpayCapturedPaise(razorpayPaymentId: string): Promise<number | null> {

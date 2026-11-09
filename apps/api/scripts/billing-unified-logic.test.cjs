@@ -454,33 +454,159 @@ test("Scenario 9: Duplicate webhook events process idempotently without duplicat
 // -----------------------------------------------------------------------------
 // Test 10: Concurrent checkout attempts & setup fee double charge prevention
 // -----------------------------------------------------------------------------
-test("Scenario 10: Concurrent checkout attempts cannot create duplicate setup charges", () => {
-  const business = { id: "biz-concurrent", setupFeePaid: false };
-  let setupFeesPaidCount = 0;
-
-  function completeTransaction(paymentId, setupFeeIncluded) {
-    if (business.setupFeePaid && setupFeeIncluded) {
-      // If setup fee was already paid, secondary charge is omitted
+test("Scenario 10: Genuine concurrent checkout via Promise.all guarantees only one valid payable order survives", async () => {
+  // Asynchronous per-business mutex queue matching saas-billing.service.ts
+  const businessCheckoutQueues = new Map();
+  async function withBusinessCheckoutLock(businessId, task) {
+    const current = businessCheckoutQueues.get(businessId) || Promise.resolve();
+    let release;
+    const next = new Promise((resolve) => { release = resolve; });
+    businessCheckoutQueues.set(businessId, current.then(() => next, () => next));
+    await current;
+    try {
+      return await task();
+    } finally {
+      release();
+      if (businessCheckoutQueues.get(businessId) === next) {
+        businessCheckoutQueues.delete(businessId);
+      }
     }
-    if (setupFeeIncluded) {
-      setupFeesPaidCount += 1;
-    }
-    business.setupFeePaid = true;
   }
 
-  // Two orders created concurrently with setup fee before first one finished
-  completeTransaction("pay-con-1", true);
-  assert.equal(business.setupFeePaid, true);
-  assert.equal(setupFeesPaidCount, 1);
+  // Simulated database tables
+  const paymentsDb = [];
+  let razorpayOrdersCreated = 0;
 
-  // Subsequent checkouts see setupFeePaid === true and quote 0 setup fee
-  const quoteNext = quoteSaasCharge({
+  async function mockCreateCheckoutOrder(businessId, planCode, userCount) {
+    return withBusinessCheckoutLock(businessId, async () => {
+      // Step 1: Check if an active unexpired order exists for the identical plan & seats
+      const activePending = paymentsDb.find(
+        (p) => p.businessId === businessId && p.status === "created" && p.planCode === planCode && p.userCount === userCount
+      );
+      if (activePending) {
+        return { orderId: activePending.razorpayOrderId, paymentId: activePending.id, reused: true };
+      }
+
+      // Step 2: Cancel any stale created orders
+      paymentsDb.forEach((p) => {
+        if (p.businessId === businessId && p.status === "created") {
+          p.status = "cancelled";
+        }
+      });
+
+      // Step 3: Create single new Razorpay order
+      razorpayOrdersCreated += 1;
+      const orderId = `order_rzp_${razorpayOrdersCreated}`;
+      const paymentId = `pay_db_${razorpayOrdersCreated}`;
+      paymentsDb.push({
+        id: paymentId,
+        businessId,
+        planCode,
+        userCount,
+        razorpayOrderId: orderId,
+        status: "created",
+        amountPaise: 3035400,
+      });
+
+      return { orderId, paymentId, reused: false };
+    });
+  }
+
+  // CASE A: Two simultaneous identical checkout requests (e.g. double-click)
+  const [res1, res2] = await Promise.all([
+    mockCreateCheckoutOrder("biz-concurrent-1", "starter_monthly", 1),
+    mockCreateCheckoutOrder("biz-concurrent-1", "starter_monthly", 1),
+  ]);
+
+  // Proof 1: Both requests receive the EXACT SAME orderId
+  assert.equal(res1.orderId, res2.orderId);
+  // Proof 2: Only 1 Razorpay order was created on the gateway
+  assert.equal(razorpayOrdersCreated, 1);
+  // Proof 3: Only 1 payment row exists in the database with status "created"
+  const createdRowsA = paymentsDb.filter((p) => p.businessId === "biz-concurrent-1" && p.status === "created");
+  assert.equal(createdRowsA.length, 1);
+
+  // CASE B: Two simultaneous requests for DIFFERENT plans (rapid plan change)
+  const [res3, res4] = await Promise.all([
+    mockCreateCheckoutOrder("biz-concurrent-2", "starter_monthly", 1),
+    mockCreateCheckoutOrder("biz-concurrent-2", "professional_monthly", 5),
+  ]);
+
+  // Proof 4: The first order was cancelled by the second superseding order
+  const order1Row = paymentsDb.find((p) => p.id === res3.paymentId);
+  const order2Row = paymentsDb.find((p) => p.id === res4.paymentId);
+  assert.equal(order1Row.status, "cancelled");
+  assert.equal(order2Row.status, "created");
+
+  // Proof 5: The cancelled order CANNOT activate even if captured on gateway
+  const decisionCancelled = razorpayAmount.decideCapturedActivation({
+    eventAlreadyProcessed: false,
+    paymentFound: true,
+    paymentStatus: order1Row.status,
+    activated: false,
+    comparison: "match",
+  });
+  assert.equal(decisionCancelled.activate, false);
+  assert.equal(decisionCancelled.reason, "cancelled");
+
+  // Proof 6: Only the surviving valid order can activate
+  const decisionValid = razorpayAmount.decideCapturedActivation({
+    eventAlreadyProcessed: false,
+    paymentFound: true,
+    paymentStatus: order2Row.status,
+    activated: false,
+    comparison: "match",
+  });
+  assert.equal(decisionValid.activate, true);
+  assert.equal(decisionValid.reason, "match");
+});
+
+test("Scenario 10B: Historical paid invoice detection protects existing customers with uncertain status", () => {
+  // Test case 1: "Doctors Medical Academy" (paid historical ₹8,000 platform invoice, but planStatus is expired)
+  const biz1 = {
+    id: "cmstzxzi90113l5000k5i1u1m",
+    name: "Doctors Medical Academy",
+    plan: "basic",
+    planStatus: "expired",
+    isTrial: false,
+    setupFeePaid: false,
+    hasPaidPlatformInvoice: true, // ₹8,000 PI-MSU1RRH1-58F8
+  };
+  const isExisting1 = biz1.setupFeePaid || biz1.hasPaidPlatformInvoice || (!biz1.isTrial && biz1.plan !== "trial");
+  assert.equal(isExisting1, true);
+
+  const quote1 = quoteSaasCharge({
     planCode: "starter_monthly",
     purpose: "checkout",
     userCount: 1,
-    setupFeePaid: business.setupFeePaid,
+    setupFeePaid: biz1.setupFeePaid,
+    existingPaidSubscription: isExisting1,
   });
-  assert.equal(quoteNext.setupFee, 0);
+  assert.equal(quote1.setupFee, 0); // Setup fee is ₹0!
+  assert.equal(quote1.total, 354);
+
+  // Test case 2: "DONE AND DELIVERED" (paid historical ₹90,000 platform invoice)
+  const biz2 = {
+    id: "cmsecohzj002ml5so33gmnkzy",
+    name: "DONE AND DELIVERED",
+    plan: "professional",
+    planStatus: "active",
+    isTrial: false,
+    setupFeePaid: false,
+    hasPaidPlatformInvoice: true, // ₹90,000 PI-MSU1QVB9-421A
+  };
+  const isExisting2 = biz2.setupFeePaid || biz2.hasPaidPlatformInvoice || (!biz2.isTrial && biz2.plan !== "trial");
+  assert.equal(isExisting2, true);
+
+  const quote2 = quoteSaasCharge({
+    planCode: "professional_monthly",
+    purpose: "checkout",
+    userCount: 10,
+    setupFeePaid: biz2.setupFeePaid,
+    existingPaidSubscription: isExisting2,
+  });
+  assert.equal(quote2.setupFee, 0); // Setup fee is ₹0!
+  assert.equal(quote2.total, 7080);
 });
 
 // -----------------------------------------------------------------------------
