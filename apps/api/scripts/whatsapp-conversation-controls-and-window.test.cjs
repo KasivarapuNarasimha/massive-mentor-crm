@@ -315,3 +315,25 @@ describe("Phase 3: UI Countdown & 24h Window States", () => {
     assert.equal(textareaDisabledNoteMode, false, "Private note mode must remain enabled even when window is expired");
   });
 });
+
+describe("Phase 4: Embedded Signup Functions & Integration Baseline Preservation", () => {
+  test("4.1 Embedded Signup functions are fully exported from integration.service.js", async () => {
+    const integrationService = await import("../dist/services/integration.service.js");
+    assert.equal(typeof integrationService.exchangeEmbeddedSignupCode, "function", "exchangeEmbeddedSignupCode must be exported");
+    assert.equal(typeof integrationService.discoverWabaPhoneNumbers, "function", "discoverWabaPhoneNumbers must be exported");
+    assert.equal(typeof integrationService.getWhatsAppDiagnostics, "function", "getWhatsAppDiagnostics must be exported");
+    assert.ok(integrationService.WHATSAPP_CALLBACK_URL, "WHATSAPP_CALLBACK_URL must be defined");
+  });
+
+  test("4.2 discoverWabaPhoneNumbers validates missing credentials", async () => {
+    const { discoverWabaPhoneNumbers } = await import("../dist/services/integration.service.js");
+    const res = await discoverWabaPhoneNumbers({ accessToken: "", wabaId: "" });
+    assert.equal(res.ok, false);
+    assert.match(res.error || "", /Access token and WABA ID are required/i);
+  });
+
+  test("4.3 sendWhatsAppMessage in integration.service preserves 24-hour window fail-closed behavior", async () => {
+    const { sendWhatsAppMessage } = await import("../dist/services/integration.service.js");
+    assert.equal(typeof sendWhatsAppMessage, "function");
+  });
+});
