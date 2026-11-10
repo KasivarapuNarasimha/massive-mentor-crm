@@ -9,7 +9,7 @@ export type SoftRef =
   | undefined;
 
 export type ActionRisk = "low" | "high" | "destructive";
-export type ActionCategory = "crm" | "finance" | "erp" | "comms" | "insights";
+export type ActionCategory = "crm" | "finance" | "erp" | "comms" | "insights" | "marketing";
 
 export type ActionContext = {
   userId: string;

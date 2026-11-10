@@ -50,6 +50,9 @@ model User {
   swotAnalyses  SWOTAnalysis[]
   roadmaps      Roadmap[]
   chatMessages       ChatMessage[]
+  teamChatParticipants TeamChatParticipant[]
+  teamChatSentMessages TeamChatMessage[] @relation("TeamChatSender")
+  teamChatCreatedConversations TeamChatConversation[] @relation("TeamChatCreator")
   marketingContents  MarketingContent[]
 
   // Phase 3 - Core CRM (unified Contact supports Leads + Clients)
@@ -88,6 +91,11 @@ model User {
 
   /// Mobile push device tokens (Phase 3) — user-scoped; businessId is hint only
   devicePushTokens DevicePushToken[]
+
+  // Cloud Telephony
+  telephonyAgents         TelephonyAgent[]
+  telephonyCalls          TelephonyCall[]
+  telephonyCallNotes      TelephonyCallNote[]
 }
 
 /// Active login sessions (one row per device/browser). JWT carries session id (sid).
@@ -241,6 +249,9 @@ model MarketingContent {
   userId           String
   user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  businessId       String?
+  business         Business? @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
   // User-provided inputs at generation time
   businessName     String?
   industry         String?
@@ -256,6 +267,9 @@ model MarketingContent {
 
   aiModel          String
   createdAt        DateTime @default(now())
+
+  @@index([businessId, createdAt])
+  @@index([userId, createdAt])
 }
 
 // =====================================================
@@ -320,6 +334,7 @@ model Business {
   updatedAt        DateTime @updatedAt
 
   members   BusinessMember[]
+  teamChatConversations TeamChatConversation[]
   config    BusinessConfig?
   installs  TemplateInstall[]
   contacts  Contact[]
@@ -342,6 +357,7 @@ model Business {
   billingPayments    BillingPayment[]
   integrations       Integration[]
   leadAssignmentBatches LeadAssignmentBatch[]
+  importBatches      ImportBatch[]
   mediaFolders       MediaFolder[]
   mediaAssets        MediaAsset[]
   mediaKits          MediaKit[]
@@ -354,6 +370,7 @@ model Business {
   whatsappAssignRules   WhatsAppAssignRule[]
   whatsappSlaPolicies   WhatsAppSlaPolicy[]
   whatsappBroadcasts    WhatsAppBroadcast[]
+  marketingContents     MarketingContent[]
 
   /// ERP Phase 2 — products / inventory / purchasing (additive)
   productCategories   ProductCategory[]
@@ -377,6 +394,11 @@ model Business {
   /// Mobile push device tokens (Phase 3) — optional business hint only; never used for ACL
   devicePushTokens DevicePushToken[]
 
+  // Cloud Telephony
+  telephonyConfig     TelephonyConfiguration?
+  telephonyAgents     TelephonyAgent[]
+  telephonyCalls      TelephonyCall[]
+
   @@index([ownerUserId])
   @@index([status])
   @@index([templateId])
@@ -389,6 +411,25 @@ model Business {
 // ─── Enterprise Lead Assignment History ─────────────────────────────────────
 
 /// One bulk / single assignment operation (history is append-only; edits audited)
+/// One row per CSV/Excel import run — used for New vs Old lead identification.
+model ImportBatch {
+  id          String   @id @default(cuid())
+  businessId  String
+  business    Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  actorUserId String
+  filename    String?
+  /// Newly created contacts in this run
+  createdCount Int     @default(0)
+  /// Existing contacts updated (not stamped as new)
+  updatedCount Int     @default(0)
+  createdAt   DateTime @default(now())
+
+  contacts Contact[]
+
+  @@index([businessId, createdAt])
+  @@index([actorUserId, createdAt])
+}
+
 model LeadAssignmentBatch {
   id          String   @id @default(cuid())
   /// Display sequence per workspace (Assignment #N)
@@ -963,6 +1004,11 @@ model Contact {
   deletedAt       DateTime?
   deletedByUserId String?
 
+  /// Set only when this contact was first created by a CSV/Excel import batch.
+  /// Null = legacy / manual / never imported as new. Not updated on re-import match.
+  importBatchId   String?
+  importBatch     ImportBatch? @relation(fields: [importBatchId], references: [id], onDelete: SetNull)
+
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
@@ -971,6 +1017,7 @@ model Contact {
   meetings  Meeting[]
   salesOrders SalesOrder[]
   aiGenerations AiGeneration[]
+  telephonyCalls TelephonyCall[]
   // notes and documents are fetched polymorphically via entityType/entityId (see crm.service)
 
   @@index([businessId])
@@ -980,6 +1027,8 @@ model Contact {
   @@index([businessId, status])
   @@index([businessId, type, status])
   @@index([assignedTo])
+  @@index([businessId, importBatchId])
+  @@index([importBatchId])
 }
 
 model AiGeneration {
@@ -1089,6 +1138,7 @@ model Deal {
   tasks    Task[]
   meetings Meeting[]
   salesOrders SalesOrder[]
+  telephonyCalls TelephonyCall[]
 
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
@@ -1489,6 +1539,60 @@ model TeamMember {
   createdAt   DateTime @default(now())
 
   @@unique([teamId, userId])
+}
+
+/// Internal messaging. ChatMessage above remains AI assistant history.
+model TeamChatConversation {
+  id            String @id
+  businessId    String
+  business      Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  kind          String
+  directKey     String?
+  name          String?
+  description   String? @db.Text
+  creatorId     String?
+  creator       User? @relation("TeamChatCreator", fields: [creatorId], references: [id], onDelete: SetNull)
+  lastSequence  Int @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @default(now())
+  participants  TeamChatParticipant[]
+  messages      TeamChatMessage[]
+
+  @@unique([businessId, id])
+  @@unique([businessId, directKey])
+  @@index([businessId, updatedAt, id])
+}
+
+model TeamChatParticipant {
+  businessId     String
+  conversationId String
+  conversation   TeamChatConversation @relation(fields: [businessId, conversationId], references: [businessId, id], onDelete: Cascade)
+  userId         String
+  user           User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lastReadSequence Int @default(0)
+  joinedAt       DateTime @default(now())
+
+  @@id([businessId, conversationId, userId])
+  @@index([businessId, userId, conversationId])
+}
+
+model TeamChatMessage {
+  id             String @id
+  businessId     String
+  conversationId String
+  conversation   TeamChatConversation @relation(fields: [businessId, conversationId], references: [businessId, id], onDelete: Cascade)
+  senderId       String?
+  sender         User? @relation("TeamChatSender", fields: [senderId], references: [id], onDelete: SetNull)
+  senderName     String
+  clientMessageId String
+  sequence       Int
+  content        String @db.Text
+  createdAt      DateTime @default(now())
+
+  @@unique([businessId, conversationId, sequence])
+  @@unique([businessId, senderId, clientMessageId])
+  @@index([businessId, conversationId, sequence])
+  @@index([businessId, senderId, createdAt])
 }
 
 // =====================================================
@@ -2558,4 +2662,187 @@ model SalesOrderItem {
 
   @@index([salesOrderId])
   @@index([businessId, productId])
+}
+
+// =========================================================================
+// CLOUD TELEPHONY DIALER MODULE (SMARTFLO & MULTI-PROVIDER)
+// =========================================================================
+
+enum TelephonyProviderType {
+  SMARTFLO
+  AINVOX
+  EXOTEL
+  TWILIO
+  CUSTOM_SIP
+}
+
+enum CallDirection {
+  OUTBOUND
+  INBOUND
+}
+
+enum CallStatus {
+  INITIATED
+  RINGING_AGENT
+  RINGING_CUSTOMER
+  IN_PROGRESS
+  COMPLETED
+  BUSY
+  NO_ANSWER
+  FAILED
+  CANCELED
+}
+
+/// Tenant-level Telephony Configuration
+model TelephonyConfiguration {
+  id                 String                @id @default(cuid())
+  businessId         String                @unique
+  business           Business              @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  provider           TelephonyProviderType @default(SMARTFLO)
+
+  // Encrypted API credentials (AES-256-GCM via secret-crypto.ts)
+  apiKeyEncrypted    String                @db.Text
+  apiSecretEncrypted String?               @db.Text
+
+  // Calling parameters
+  callerId           String                // DID / Virtual Number
+  callTimeoutSec     Int                   @default(120)
+  recordCalls        Boolean               @default(true)
+
+  // Concurrency & Channel Limits
+  maxChannels        Int                   @default(8) // 8 agents target
+  isActive           Boolean               @default(true)
+
+  agents             TelephonyAgent[]
+  calls              TelephonyCall[]
+
+  createdAt          DateTime              @default(now())
+  updatedAt          DateTime              @updatedAt
+
+  @@index([businessId])
+}
+
+/// Agent-level Telephony Mapping
+model TelephonyAgent {
+  id               String                 @id @default(cuid())
+  businessId       String
+  business         Business               @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  userId           String
+  user             User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  configId         String
+  config           TelephonyConfiguration @relation(fields: [configId], references: [id], onDelete: Cascade)
+
+  // Smartflo agent mapping
+  agentExtension   String                 // e.g. "1001" (Softphone extension)
+  agentNumber      String?                // Fallback mobile number if "Use as Phone" is active
+  smartfloAgentId  String?                // Provider-internal agent ID
+
+  // Agent state
+  isAvailable      Boolean                @default(true)
+  currentCallId    String?                // Set when agent is on an active call
+
+  calls            TelephonyCall[]
+
+  createdAt        DateTime               @default(now())
+  updatedAt        DateTime               @updatedAt
+
+  @@unique([businessId, userId])
+  @@unique([businessId, agentExtension])
+  @@index([businessId, userId])
+}
+
+/// Comprehensive Call Detail Record (CDR)
+model TelephonyCall {
+  id                String                 @id @default(cuid())
+  businessId        String
+  business          Business               @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  configId          String
+  config            TelephonyConfiguration @relation(fields: [configId], references: [id], onDelete: Cascade)
+
+  // User (Employee) & Lead (Contact) links
+  userId            String
+  user              User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agentId           String?
+  agent             TelephonyAgent?        @relation(fields: [agentId], references: [id], onDelete: SetNull)
+  contactId         String?
+  contact           Contact?               @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  dealId            String?
+  deal              Deal?                  @relation(fields: [dealId], references: [id], onDelete: SetNull)
+
+  // Call Details
+  direction         CallDirection          @default(OUTBOUND)
+  status            CallStatus             @default(INITIATED)
+  callerNumber      String                 // DID or Agent number
+  destinationNumber String                 // Lead / customer phone number
+
+  // Smartflo Provider IDs
+  providerRefId     String?                @unique // ref_id returned by click_to_call
+  providerCallId    String?
+
+  // Timestamps & Metrics
+  initiatedAt       DateTime               @default(now())
+  answeredAt        DateTime?
+  endedAt           DateTime?
+  durationSec       Int                    @default(0)
+  billableSec       Int                    @default(0)
+  hangupCause       String?
+
+  // Recording
+  recordingUrl       String?               @db.Text
+  recordingLocalPath String?               @db.Text
+
+  // Notes & Follow-up
+  notes             TelephonyCallNote[]
+  events            TelephonyCallEvent[]
+
+  createdAt         DateTime               @default(now())
+  updatedAt         DateTime               @updatedAt
+
+  @@index([businessId, userId, createdAt])
+  @@index([businessId, contactId])
+  @@index([providerRefId])
+  @@index([providerCallId])
+}
+
+/// Call Lifecycle Events (Ringing, Answered, Bridged, Ended)
+model TelephonyCallEvent {
+  id        String        @id @default(cuid())
+  callId    String
+  call      TelephonyCall @relation(fields: [callId], references: [id], onDelete: Cascade)
+  eventType String        // "initiated", "agent_ringing", "customer_ringing", "bridged", "hangup"
+  payload   Json?
+  createdAt DateTime      @default(now())
+
+  @@index([callId, createdAt])
+}
+
+/// Call Notes & Follow-up Disposition
+model TelephonyCallNote {
+  id          String        @id @default(cuid())
+  callId      String
+  call        TelephonyCall @relation(fields: [callId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  content     String        @db.Text
+  disposition String?       // "interested", "callback_requested", "not_interested", "wrong_number", "sale_closed"
+  createdAt   DateTime      @default(now())
+
+  @@index([callId])
+}
+
+/// Webhook Idempotency & Audit Log
+model TelephonyWebhookEvent {
+  id         String   @id @default(cuid())
+  businessId String?
+  provider   String   @default("SMARTFLO")
+  eventId    String?
+  eventType  String
+  rawPayload Json
+  processed  Boolean  @default(false)
+  error      String?
+  createdAt  DateTime @default(now())
+
+  @@unique([provider, eventId])
+  @@index([createdAt])
 }

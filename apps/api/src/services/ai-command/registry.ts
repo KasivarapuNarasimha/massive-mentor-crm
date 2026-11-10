@@ -1378,6 +1378,82 @@ export const ACTION_REGISTRY: Record<string, ActionDef<any>> = {
       return buildPriorityFocus(ctx);
     },
   },
+
+  get_recent_marketing_content: {
+    name: "get_recent_marketing_content",
+    description: "Get recent AI marketing campaigns, reel ideas, and ad copies for the business",
+    category: "marketing",
+    risk: "low",
+    modules: ["marketing"],
+    argsSchema: z.object({
+      limit: z.number().optional().default(5),
+    }),
+    execute: async (ctx, args: any) => {
+      const { prisma } = await import("../../lib/prisma.js");
+      const items = await prisma.marketingContent.findMany({
+        where: { businessId: ctx.businessId },
+        orderBy: { createdAt: "desc" },
+        take: args?.limit || 5,
+      });
+      if (items.length === 0) {
+        return {
+          message: "No marketing campaigns found for this workspace.",
+          data: { total: 0, items: [] },
+          fields: [{ label: "Status", value: "No marketing briefs generated yet" }],
+          actions: [{ label: "Open Marketing AI", href: "/dashboard/marketing" }],
+        };
+      }
+      return {
+        message: `Found ${items.length} marketing campaign(s)`,
+        data: { total: items.length, items },
+        fields: items.slice(0, 3).map((item) => ({
+          label: `${item.businessName || "Campaign"} (${item.industry || "General"})`,
+          value: item.goal ? `Goal: ${item.goal.slice(0, 80)}` : "Marketing package",
+        })),
+        actions: [{ label: "Open Marketing AI", href: "/dashboard/marketing" }],
+      };
+    },
+  },
+
+  generate_marketing_brief: {
+    name: "generate_marketing_brief",
+    description: "Generate a new marketing campaign package with reel ideas, ad copy, and hashtags",
+    category: "marketing",
+    risk: "low",
+    modules: ["marketing"],
+    argsSchema: z.object({
+      businessName: z.string().min(1),
+      industry: z.string().min(1),
+      targetAudience: z.string().min(1),
+      goal: z.string().min(1),
+      location: z.string().optional(),
+    }),
+    execute: async (ctx, args: any) => {
+      const { generateMarketingContent } = await import("../marketing.service.js");
+      const result = await generateMarketingContent(
+        {
+          businessName: args.businessName,
+          industry: args.industry,
+          targetAudience: args.targetAudience,
+          goal: args.goal,
+          location: args.location,
+        },
+        ctx.userId,
+        ctx.businessId || undefined
+      );
+      return {
+        message: `Generated AI marketing package for ${args.businessName}`,
+        data: result as unknown as Record<string, unknown>,
+        fields: [
+          { label: "Business", value: args.businessName },
+          { label: "Target Audience", value: args.targetAudience },
+          { label: "Goal", value: args.goal },
+          { label: "Reel Ideas", value: `${result.reelIdeas?.length || 0} ideas ready` },
+        ],
+        actions: [{ label: "Open in Marketing Workspace", href: "/dashboard/marketing" }],
+      };
+    },
+  },
 };
 
 export function listActionCatalog(): Array<{ name: string; description: string; category: string }> {
@@ -1387,4 +1463,3 @@ export function listActionCatalog(): Array<{ name: string; description: string; 
     category: a.category,
   }));
 }
- 

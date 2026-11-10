@@ -4,6 +4,55 @@ import { AIInvalidResponseError } from '../errors.js';
 import { logAIUsage, logAIError } from '../logger.js';
 import { rethrowProviderError } from '../../../utils/ai-error.js';
 
+function extractJsonObject<T>(str: string): T | null {
+  // Pre-clean common LLM quirks such as accidental duplicate quotes before delimiters (e.g. '""}' or '""],')
+  let cleaned = str.trim();
+  cleaned = cleaned.replace(/""([,}\]\s])/g, '"$1');
+
+  // Try direct parse first
+  try {
+    return JSON.parse(cleaned) as T;
+  } catch {
+    // If trailing commentary or braces exist, attempt balanced extraction
+  }
+
+  const start = cleaned.indexOf('{');
+  if (start === -1) return null;
+  let depth = 0;
+  let inString = false;
+  let escape = false;
+  for (let i = start; i < cleaned.length; i++) {
+    const c = cleaned[i];
+    if (escape) {
+      escape = false;
+      continue;
+    }
+    if (c === '\\') {
+      escape = true;
+      continue;
+    }
+    if (c === '"') {
+      inString = !inString;
+      continue;
+    }
+    if (!inString) {
+      if (c === '{') depth++;
+      else if (c === '}') {
+        depth--;
+        if (depth === 0) {
+          const candidate = cleaned.slice(start, i + 1);
+          try {
+            return JSON.parse(candidate) as T;
+          } catch {
+            // keep searching in case nested structure is malformed
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
+
 export class GroqProvider implements AIProvider {
   private client: Groq;
   private defaultModel: string;
@@ -71,6 +120,30 @@ export class GroqProvider implements AIProvider {
         raw: completion,
       };
     } catch (error: unknown) {
+      // If Groq's server-side JSON validator failed, attempt to recover valid JSON from failed_generation
+      const errObj = error as Record<string, any> | null;
+      const nestedErr = (errObj?.error?.error || errObj?.error) as Record<string, any> | undefined;
+      const failedGen = typeof nestedErr?.failed_generation === "string" ? nestedErr.failed_generation : undefined;
+
+      if (failedGen) {
+        const recovered = extractJsonObject<T>(failedGen);
+        if (recovered) {
+          const usage: AIUsage = {
+            promptTokens: 0,
+            completionTokens: 0,
+            totalTokens: 0,
+            model,
+            provider: 'groq',
+          };
+          logAIUsage(usage, 'generateJSON (recovered from failed_generation)');
+          return {
+            data: recovered,
+            usage,
+            raw: error,
+          };
+        }
+      }
+
       logAIError(error, 'groq', 'generateJSON');
       rethrowProviderError('groq', error, 'Unknown Groq error');
     }

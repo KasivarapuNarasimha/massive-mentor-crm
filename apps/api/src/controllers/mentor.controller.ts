@@ -9,22 +9,32 @@ export async function chatWithMentor(req: AuthenticatedRequest, res: Response) {
       return res.status(401).json({ success: false, error: "Not authenticated" });
     }
 
-    const { message } = req.body;
+    const { message, sessionId, choices, confirmToken, locale } = req.body || {};
 
-    if (!message || typeof message !== "string" || message.trim().length === 0) {
+    const hasMessage = typeof message === "string" && message.trim().length > 0;
+    const hasChoices = choices && typeof choices === "object" && Object.keys(choices).length > 0;
+    const hasConfirm = typeof confirmToken === "string" && confirmToken.trim().length > 0;
+
+    if (!hasMessage && !hasChoices && !hasConfirm) {
       return res.status(400).json({
         success: false,
-        error: "Message is required and cannot be empty",
+        error: "Message, choices, or confirmToken is required",
       });
     }
 
-    const result = await sendChatMessage(req.user.id, message.trim());
+    const result = await sendChatMessage(req.user.id, (message || "").trim(), {
+      sessionId: sessionId ? String(sessionId) : undefined,
+      choices: hasChoices ? choices : undefined,
+      confirmToken: hasConfirm ? confirmToken.trim() : undefined,
+      locale: locale ? String(locale) : undefined,
+    });
 
     res.json({
       success: true,
       data: {
         message: result.message,
-        usage: result.usage,
+        commandData: (result as any).commandData,
+        usage: (result as any).usage,
       },
     });
   } catch (error: unknown) {

@@ -656,16 +656,35 @@ class ApiClient {
   }
 
   // Mentor (AI Chat) endpoints
-  async sendMentorMessage(message: string, token: string) {
-    return this.request<{ message: unknown; usage?: unknown }>("/mentor/chat", {
+  async sendMentorMessage(
+    message: string,
+    token: string,
+    options?: {
+      sessionId?: string;
+      choices?: Record<string, string>;
+      confirmToken?: string;
+      locale?: string;
+    }
+  ) {
+    return this.request<{
+      message: unknown;
+      commandData?: unknown;
+      usage?: unknown;
+    }>("/mentor/chat", {
       method: "POST",
-      body: JSON.stringify({ message }),
+      body: JSON.stringify({
+        message,
+        sessionId: options?.sessionId,
+        choices: options?.choices,
+        confirmToken: options?.confirmToken,
+        locale: options?.locale,
+      }),
       token,
     });
   }
 
-  async getMentorHistory(token: string) {
-    return this.request<{ messages: unknown[] }>("/mentor/history", {
+  async getMentorHistory(token: string, limit: number = 50) {
+    return this.request<{ messages: unknown[] }>(`/mentor/history?limit=${limit}`, {
       method: "GET",
       token,
     });
@@ -691,6 +710,14 @@ class ApiClient {
     return this.request<{ inputs: Record<string, unknown>; result: unknown }>("/marketing/generate", {
       method: "POST",
       body: JSON.stringify(inputs),
+      token,
+      timeoutMs: 60_000,
+    });
+  }
+
+  async getMarketingHistory(token: string, limit: number = 20) {
+    return this.request<{ history?: unknown[]; items?: unknown[] }>(`/marketing/history?limit=${limit}`, {
+      method: "GET",
       token,
     });
   }
@@ -757,6 +784,7 @@ class ApiClient {
       status?: string;
       /** Filter which leads to assign (current assignee / "unassigned") */
       filterAssignedTo?: string;
+      leadAge?: "new" | "old" | "all";
       notes?: string;
       dryRun?: boolean;
       preview?: boolean;
@@ -2031,10 +2059,12 @@ class ApiClient {
 
 
 
-  async get<T>(endpoint: string, token?: string | null) {
+  async get<T>(endpoint: string, token?: string | null, opts?: { headers?: HeadersInit; timeoutMs?: number }) {
     return this.request<T>(endpoint, {
       method: "GET",
       token: token ?? undefined,
+      headers: opts?.headers,
+      timeoutMs: opts?.timeoutMs,
     });
   }
 
@@ -2042,12 +2072,22 @@ class ApiClient {
     endpoint: string,
     body: unknown,
     token?: string | null,
-    opts?: { timeoutMs?: number }
+    opts?: { headers?: HeadersInit; timeoutMs?: number }
   ) {
     return this.request<T>(endpoint, {
       method: "POST",
       body: JSON.stringify(body),
       token: token ?? undefined,
+      headers: opts?.headers,
+      timeoutMs: opts?.timeoutMs,
+    });
+  }
+
+  async delete<T>(endpoint: string, token?: string | null, opts?: { headers?: HeadersInit; timeoutMs?: number }) {
+    return this.request<T>(endpoint, {
+      method: "DELETE",
+      token: token ?? undefined,
+      headers: opts?.headers,
       timeoutMs: opts?.timeoutMs,
     });
   }

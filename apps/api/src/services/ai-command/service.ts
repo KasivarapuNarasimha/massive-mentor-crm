@@ -70,11 +70,26 @@ export async function runAiCommand(input: {
   }
 
   session.history.push({ role: "user", content: input.message });
-  let plan = await planFromMessage(ctx, input.message, session.history);
+  const msgLower = input.message.toLowerCase();
+  // Known read-only marketing lookup. Skip the model planner so the chat
+  // client does not abort on the 25s request timeout.
+  const marketingHistory =
+    !session.pending &&
+    /(recent\s+marketing|marketing\s+campaigns?|recent\s+campaigns?|show\s+marketing|get\s+marketing)/i.test(
+      msgLower
+    ) &&
+    !/generate/.test(msgLower);
+  let plan = marketingHistory
+    ? {
+        intent: "get_recent_marketing_content",
+        language: "en" as const,
+        steps: [{ id: "s1", action: "get_recent_marketing_content", args: { limit: 5 } }],
+        ask: null,
+      }
+    : await planFromMessage(ctx, input.message, session.history);
 
   // If planner asked a vague delete confirmation instead of emitting delete_* action,
   // synthesize delete_contact from the user message (server still requires confirmToken).
-  const msgLower = input.message.toLowerCase();
   if (
     (!plan.steps || plan.steps.length === 0) &&
     plan.ask &&
