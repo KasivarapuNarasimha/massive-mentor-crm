@@ -1004,5 +1004,162 @@ export async function sendLeadTemplate(req: AuthenticatedRequest, res: Response)
   }
 }
 
+export async function updateContactDetails(req: AuthenticatedRequest, res: Response) {
+  try {
+    if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const data = await inbox.updateConversationContactDetails(req.user.id, id, {
+      name: req.body?.name != null ? String(req.body.name) : undefined,
+      phone: req.body?.phone != null ? String(req.body.phone) : undefined,
+      email: req.body?.email !== undefined ? req.body.email : undefined,
+      company: req.body?.company !== undefined ? req.body.company : undefined,
+      status: req.body?.status != null ? String(req.body.status) : undefined,
+      temperature: req.body?.temperature != null ? req.body.temperature : undefined,
+      assignedTo: req.body?.assignedTo !== undefined ? req.body.assignedTo : undefined,
+      source: req.body?.source !== undefined ? req.body.source : undefined,
+      industry: req.body?.industry !== undefined ? req.body.industry : undefined,
+      description: req.body?.description !== undefined ? req.body.description : req.body?.notes,
+      customFields: req.body?.customFields || undefined,
+    });
+    res.json({ success: true, data });
+  } catch (e: unknown) {
+    const message = e instanceof Error ? e.message : "Failed";
+    res.status(errStatus(message)).json({ success: false, error: message });
+  }
+}
+
+export async function saveContact(req: AuthenticatedRequest, res: Response) {
+  try {
+    if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const data = await inbox.saveAsContact(req.user.id, id, {
+      name: String(req.body?.name || ""),
+      phone: req.body?.phone != null ? String(req.body.phone) : undefined,
+      email: req.body?.email ? String(req.body.email) : null,
+      company: req.body?.company ? String(req.body.company) : null,
+      type: req.body?.type === "lead" ? "lead" : "client",
+      status: req.body?.status ? String(req.body.status) : undefined,
+      temperature: req.body?.temperature || null,
+      notes: req.body?.notes ? String(req.body.notes) : null,
+    });
+    res.status(201).json({ success: true, data });
+  } catch (e: unknown) {
+    const message = e instanceof Error ? e.message : "Failed";
+    res.status(errStatus(message)).json({ success: false, error: message });
+  }
+}
+
+export async function convertLead(req: AuthenticatedRequest, res: Response) {
+  try {
+    if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const data = await inbox.convertLeadToContact(req.user.id, id);
+    res.json({ success: true, data });
+  } catch (e: unknown) {
+    const message = e instanceof Error ? e.message : "Failed";
+    res.status(errStatus(message)).json({ success: false, error: message });
+  }
+}
+
+export async function setTemperature(req: AuthenticatedRequest, res: Response) {
+  try {
+    if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const temperature = String(req.body?.temperature || "").toUpperCase() as "HOT" | "WARM" | "COLD" | "NONE";
+    const data = await inbox.setConversationTemperature(req.user.id, id, temperature);
+    res.json({ success: true, data });
+  } catch (e: unknown) {
+    const message = e instanceof Error ? e.message : "Failed";
+    res.status(errStatus(message)).json({ success: false, error: message });
+  }
+}
+
+export async function archive(req: AuthenticatedRequest, res: Response) {
+  try {
+    if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const archiveFlag = req.body?.archive !== false;
+    const data = await inbox.archiveConversation(req.user.id, id, archiveFlag);
+    res.json({ success: true, data });
+  } catch (e: unknown) {
+    const message = e instanceof Error ? e.message : "Failed";
+    res.status(errStatus(message)).json({ success: false, error: message });
+  }
+}
+
+export async function clearHistory(req: AuthenticatedRequest, res: Response) {
+  try {
+    if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const data = await inbox.clearChatHistory(req.user.id, id);
+    res.json({ success: true, data });
+  } catch (e: unknown) {
+    const message = e instanceof Error ? e.message : "Failed";
+    res.status(errStatus(message)).json({ success: false, error: message });
+  }
+}
+
+export async function setReadState(req: AuthenticatedRequest, res: Response) {
+  try {
+    if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const unread = Boolean(req.body?.unread);
+    const data = await inbox.setConversationReadState(req.user.id, id, unread);
+    res.json({ success: true, data });
+  } catch (e: unknown) {
+    const message = e instanceof Error ? e.message : "Failed";
+    res.status(errStatus(message)).json({ success: false, error: message });
+  }
+}
+
+export async function block(req: AuthenticatedRequest, res: Response) {
+  try {
+    if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const blockFlag = req.body?.block !== false;
+    const data = await inbox.blockContact(req.user.id, id, blockFlag);
+    res.json({ success: true, data });
+  } catch (e: unknown) {
+    const message = e instanceof Error ? e.message : "Failed";
+    res.status(errStatus(message)).json({ success: false, error: message });
+  }
+}
+
+export async function deleteContact(req: AuthenticatedRequest, res: Response) {
+  try {
+    if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const data = await inbox.deleteLinkedContact(req.user.id, id);
+    res.json({ success: true, data });
+  } catch (e: unknown) {
+    const message = e instanceof Error ? e.message : "Failed";
+    res.status(errStatus(message)).json({ success: false, error: message });
+  }
+}
+
+export async function restoreContact(req: AuthenticatedRequest, res: Response) {
+  try {
+    if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const data = await inbox.restoreLinkedContact(req.user.id, id);
+    res.json({ success: true, data });
+  } catch (e: unknown) {
+    const message = e instanceof Error ? e.message : "Failed";
+    res.status(errStatus(message)).json({ success: false, error: message });
+  }
+}
+
+export async function deleteConversation(req: AuthenticatedRequest, res: Response) {
+  try {
+    if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const data = await inbox.deleteConversation(req.user.id, id);
+    res.json({ success: true, data });
+  } catch (e: unknown) {
+    const message = e instanceof Error ? e.message : "Failed";
+    res.status(errStatus(message)).json({ success: false, error: message });
+  }
+}
+
 
 

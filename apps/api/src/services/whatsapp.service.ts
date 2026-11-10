@@ -102,6 +102,13 @@ export async function sendWhatsAppCloudMessage(opts: {
   };
   lastInboundAt?: Date | string | null;
 }) {
+  // Early check: if caller provided explicit lastInboundAt and customer window is closed, reject immediately
+  if (!opts.templateName && opts.lastInboundAt !== undefined && !isCustomerWindowOpen(opts.lastInboundAt)) {
+    throw new Error(
+      "Customer service window expired (more than 24 hours since last customer reply). An approved Meta template is required to initiate contact."
+    );
+  }
+
   const businessId = await getUserBusinessId(opts.userId);
   // Tenant credentials only — never fall back to another client's tokens
   const { getWhatsAppIntegrationForTenant } = await import("./integration.service.js");
@@ -168,8 +175,24 @@ export async function sendWhatsAppCloudMessage(opts: {
   }
 
   // Enforce 24-hour Customer Service Window for free-form messages
-  if (!opts.templateName && opts.lastInboundAt !== undefined) {
-    if (!isCustomerWindowOpen(opts.lastInboundAt)) {
+  if (!opts.templateName) {
+    let effectiveLastInboundAt = opts.lastInboundAt;
+    if (effectiveLastInboundAt === undefined) {
+      // Look up conversation in database by businessId & destination phone to prevent silent bypass
+      const digits = String(opts.to || "").replace(/\D/g, "");
+      const last10 = digits.slice(-10);
+      const businessId = integration?.businessId;
+      const conv = await prisma.whatsAppConversation.findFirst({
+        where: {
+          ...(businessId ? { businessId } : {}),
+          OR: [{ phone: digits }, { phone: { endsWith: last10 } }],
+        },
+        select: { lastInboundAt: true },
+      });
+      effectiveLastInboundAt = conv?.lastInboundAt ?? null;
+    }
+
+    if (!isCustomerWindowOpen(effectiveLastInboundAt)) {
       throw new Error(
         "Customer service window expired (more than 24 hours since last customer reply). An approved Meta template is required to initiate contact."
       );
@@ -353,6 +376,13 @@ export async function sendWhatsAppMediaFile(opts: {
   templateParams?: string[];
   lastInboundAt?: Date | string | null;
 }) {
+  // Early check: if caller provided explicit lastInboundAt and customer window is closed, reject immediately
+  if (!opts.templateName && opts.lastInboundAt !== undefined && !isCustomerWindowOpen(opts.lastInboundAt)) {
+    throw new Error(
+      "Cannot send free-form media outside the 24-hour customer service window. Use an approved document/media template to initiate contact."
+    );
+  }
+
   const businessId = await getUserBusinessId(opts.userId);
   const { getWhatsAppIntegrationForTenant } = await import("./integration.service.js");
   const integration =
@@ -401,8 +431,23 @@ export async function sendWhatsAppMediaFile(opts: {
   const sanitizedName = sanitizeFileName(opts.fileName, opts.mediaType === "document" ? "document.pdf" : "file");
 
   // Enforce 24-hour Customer Service Window for free-form media
-  if (!opts.templateName && opts.lastInboundAt !== undefined) {
-    if (!isCustomerWindowOpen(opts.lastInboundAt)) {
+  if (!opts.templateName) {
+    let effectiveLastInboundAt = opts.lastInboundAt;
+    if (effectiveLastInboundAt === undefined) {
+      const digits = String(opts.to || "").replace(/\D/g, "");
+      const last10 = digits.slice(-10);
+      const businessId = integration?.businessId;
+      const conv = await prisma.whatsAppConversation.findFirst({
+        where: {
+          ...(businessId ? { businessId } : {}),
+          OR: [{ phone: digits }, { phone: { endsWith: last10 } }],
+        },
+        select: { lastInboundAt: true },
+      });
+      effectiveLastInboundAt = conv?.lastInboundAt ?? null;
+    }
+
+    if (!isCustomerWindowOpen(effectiveLastInboundAt)) {
       throw new Error(
         "Cannot send free-form media outside the 24-hour customer service window. Use an approved document/media template to initiate contact."
       );

@@ -722,6 +722,21 @@ export async function sendWhatsAppMessage(
 
   const { sendWhatsAppCloudMessage } = await import("./whatsapp.service.js");
   try {
+    let lastInboundAt: Date | null | undefined = undefined;
+    if (!opts?.templateName) {
+      const businessId = await getUserBusinessId(userId);
+      const digits = to.replace(/\D/g, "");
+      const last10 = digits.slice(-10);
+      const conv = await prisma.whatsAppConversation.findFirst({
+        where: {
+          ...(businessId ? { businessId } : {}),
+          OR: [{ phone: digits }, { phone: { endsWith: last10 } }],
+        },
+        select: { lastInboundAt: true },
+      });
+      lastInboundAt = conv?.lastInboundAt || null;
+    }
+
     const record = await sendWhatsAppCloudMessage({
       userId,
       to,
@@ -729,6 +744,7 @@ export async function sendWhatsAppMessage(
       contactId: opts?.contactId,
       templateName: opts?.templateName,
       templateParams: opts?.templateParams,
+      lastInboundAt,
     });
     return {
       success: true,

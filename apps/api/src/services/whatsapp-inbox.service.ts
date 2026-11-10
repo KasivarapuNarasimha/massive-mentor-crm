@@ -1309,3 +1309,755 @@ export async function openConversationForContact(
   }
   return { conversationId, phone };
 }
+
+// ─── Contact & Chat Management Enhancements ─────────────────────────────────
+
+export function extractTemperature(
+  labels: string[] = [],
+  customFields?: unknown
+): "HOT" | "WARM" | "COLD" | null {
+  for (const l of labels || []) {
+    if (l.includes("Hot Lead") || l.toLowerCase() === "hot") return "HOT";
+    if (l.includes("Warm Lead") || l.toLowerCase() === "warm") return "WARM";
+    if (l.includes("Cold Lead") || l.toLowerCase() === "cold") return "COLD";
+  }
+  const cf = (customFields as { temperature?: unknown } | null | undefined)?.temperature;
+  if (cf === "HOT" || cf === "WARM" || cf === "COLD") return cf;
+  return null;
+}
+
+export function applyTemperatureLabel(
+  labels: string[] = [],
+  temp: "HOT" | "WARM" | "COLD" | "NONE" | null | undefined
+): string[] {
+  const filtered = (labels || []).filter(
+    (l) => !l.includes("Hot Lead") && !l.includes("Warm Lead") && !l.includes("Cold Lead")
+  );
+  if (temp === "HOT") filtered.unshift("🔥 Hot Lead");
+  else if (temp === "WARM") filtered.unshift("⚡ Warm Lead");
+  else if (temp === "COLD") filtered.unshift("❄️ Cold Lead");
+  return Array.from(new Set(filtered));
+}
+
+export function validateAndNormalizePhone(phone: string): {
+  valid: boolean;
+  digits: string;
+  formatted: string;
+} {
+  const digits = String(phone || "").replace(/[^\d]/g, "");
+  const valid = digits.length >= 8 && digits.length <= 15;
+  return {
+    valid,
+    digits,
+    formatted: digits.length === 10 ? `+91 ${digits}` : `+${digits}`,
+  };
+}
+
+export async function updateConversationContactDetails(
+  userId: string,
+  conversationId: string,
+  input: {
+    name?: string;
+    phone?: string;
+    email?: string | null;
+    company?: string | null;
+    status?: string;
+    temperature?: "HOT" | "WARM" | "COLD" | "NONE" | null;
+    assignedTo?: string | null;
+    source?: string | null;
+    industry?: string | null;
+    description?: string | null;
+    customFields?: Record<string, unknown>;
+  }
+) {
+  const businessId = await requireBusiness(userId);
+  const scope = await conversationScopeWhere(userId, businessId);
+  const conv = await prisma.whatsAppConversation.findFirst({
+    where: { id: conversationId, ...(scope as object) } as never,
+  });
+  if (!conv) throw new Error("Conversation not found");
+
+  let phoneDigits = conv.phone;
+  if (input.phone) {
+    const pCheck = validateAndNormalizePhone(input.phone);
+    if (!pCheck.valid) {
+      throw new Error(
+        "Invalid phone number. International format must contain between 8 and 15 digits."
+      );
+    }
+    phoneDigits = pCheck.digits;
+    if (phoneDigits !== conv.phone) {
+      const existingOther = await prisma.contact.findFirst({
+        where: {
+          businessId,
+          deletedAt: null,
+          id: conv.contactId ? { not: conv.contactId } : undefined,
+          OR: [
+            { phone: { contains: phoneDigits.slice(-10) } },
+            { whatsapp: { contains: phoneDigits.slice(-10) } },
+          ],
+        },
+      });
+      if (existingOther) {
+        throw new Error(
+          `Another contact "${existingOther.name}" (${existingOther.phone || existingOther.whatsapp}) already exists with this phone number.`
+        );
+      }
+    }
+  }
+
+  let contactId = conv.contactId;
+  const name = (input.name || conv.contactName || "Customer").trim();
+  const company =
+    input.company !== undefined
+      ? input.company?.trim() || null
+      : conv.company;
+
+  if (contactId) {
+    const existingContact = await prisma.contact.findFirst({
+      where: { id: contactId, businessId, deletedAt: null },
+    });
+    if (existingContact) {
+      const mergedCustom = {
+        ...((existingContact.customFields as Record<string, unknown>) || {}),
+        ...(input.customFields || {}),
+        ...(input.temperature !== undefined
+          ? { temperature: input.temperature === "NONE" ? null : input.temperature }
+          : {}),
+      };
+      await prisma.contact.update({
+        where: { id: contactId },
+        data: {
+          name,
+          company,
+          phone: phoneDigits,
+          whatsapp: phoneDigits,
+          email:
+            input.email !== undefined
+              ? input.email?.trim() || null
+              : existingContact.email,
+          status: input.status || existingContact.status,
+          industry:
+            input.industry !== undefined
+              ? input.industry?.trim() || null
+              : existingContact.industry,
+          description:
+            input.description !== undefined
+              ? input.description?.trim() || null
+              : existingContact.description,
+          assignedTo:
+            input.assignedTo !== undefined
+              ? input.assignedTo
+              : existingContact.assignedTo,
+          customFields: mergedCustom as object,
+          priority:
+            input.temperature === "HOT"
+              ? "urgent"
+              : input.temperature === "WARM"
+                ? "medium"
+                : input.temperature === "COLD"
+                  ? "low"
+                  : existingContact.priority,
+        },
+      });
+    }
+  } else {
+    const match = await findContactByPhone(businessId, phoneDigits);
+    if (match) {
+      contactId = match.id;
+      const mergedCustom = {
+        ...((match.customFields as Record<string, unknown>) || {}),
+        ...(input.customFields || {}),
+        ...(input.temperature ? { temperature: input.temperature } : {}),
+      };
+      await prisma.contact.update({
+        where: { id: match.id },
+        data: {
+          name,
+          phone: phoneDigits,
+          whatsapp: phoneDigits,
+          company: company || match.company,
+          email:
+            input.email !== undefined
+              ? input.email?.trim() || null
+              : match.email,
+          customFields: mergedCustom as object,
+          priority:
+            input.temperature === "HOT"
+              ? "urgent"
+              : input.temperature === "WARM"
+                ? "medium"
+                : input.temperature === "COLD"
+                  ? "low"
+                  : match.priority,
+        },
+      });
+    } else {
+      const created = await prisma.contact.create({
+        data: {
+          userId,
+          businessId,
+          type: "lead",
+          status: input.status || "new",
+          name,
+          phone: phoneDigits,
+          whatsapp: phoneDigits,
+          email: input.email?.trim() || null,
+          company,
+          source: input.source || "WhatsApp",
+          industry: input.industry || null,
+          description: input.description || null,
+          assignedTo: input.assignedTo || userId,
+          customFields: (input.temperature
+            ? { temperature: input.temperature, ...(input.customFields || {}) }
+            : (input.customFields || {})) as object,
+          priority:
+            input.temperature === "HOT"
+              ? "urgent"
+              : input.temperature === "WARM"
+                ? "medium"
+                : input.temperature === "COLD"
+                  ? "low"
+                  : "medium",
+        },
+      });
+      contactId = created.id;
+    }
+  }
+
+  let newLabels = conv.labels || [];
+  if (input.temperature) {
+    newLabels = applyTemperatureLabel(newLabels, input.temperature);
+  }
+
+  await prisma.whatsAppConversation.update({
+    where: { id: conversationId },
+    data: {
+      contactId,
+      contactName: name,
+      company,
+      phone: phoneDigits,
+      assignedToUserId:
+        input.assignedTo !== undefined
+          ? input.assignedTo
+          : conv.assignedToUserId,
+      labels: newLabels,
+    },
+  });
+
+  await recordAudit({
+    businessId,
+    actorUserId: userId,
+    action: "update_whatsapp_contact",
+    entityType: "whatsapp_conversation",
+    entityId: conversationId,
+    metadata: {
+      contactId,
+      name,
+      phone: phoneDigits,
+      temperature: input.temperature,
+    },
+  });
+
+  return getConversation(userId, conversationId);
+}
+
+export async function saveAsContact(
+  userId: string,
+  conversationId: string,
+  input: {
+    name: string;
+    phone?: string;
+    email?: string | null;
+    company?: string | null;
+    type?: "lead" | "client";
+    status?: string;
+    temperature?: "HOT" | "WARM" | "COLD" | null;
+    notes?: string | null;
+  }
+) {
+  const businessId = await requireBusiness(userId);
+  const scope = await conversationScopeWhere(userId, businessId);
+  const conv = await prisma.whatsAppConversation.findFirst({
+    where: { id: conversationId, ...(scope as object) } as never,
+  });
+  if (!conv) throw new Error("Conversation not found");
+
+  const name = (input.name || conv.contactName || "Customer").trim();
+  if (!name) throw new Error("Contact name is required");
+
+  const phoneDigits = input.phone
+    ? validateAndNormalizePhone(input.phone).digits
+    : conv.phone;
+  if (phoneDigits.length < 8) {
+    throw new Error("Valid phone number is required");
+  }
+
+  const existing = await prisma.contact.findFirst({
+    where: {
+      businessId,
+      deletedAt: null,
+      OR: [
+        { phone: { contains: phoneDigits.slice(-10) } },
+        { whatsapp: { contains: phoneDigits.slice(-10) } },
+      ],
+    },
+  });
+
+  let contact: { id: string; name: string; type: string; company?: string | null; email?: string | null };
+  let alreadyExisted = false;
+
+  if (existing) {
+    alreadyExisted = true;
+    contact = await prisma.contact.update({
+      where: { id: existing.id },
+      data: {
+        name,
+        company: input.company?.trim() || existing.company,
+        email: input.email?.trim() || existing.email,
+        type: input.type || existing.type,
+        customFields: (input.temperature
+          ? {
+              ...((existing.customFields as object) || {}),
+              temperature: input.temperature,
+            }
+          : ((existing.customFields as object) || {})) as object,
+      },
+    });
+  } else {
+    contact = await prisma.contact.create({
+      data: {
+        userId,
+        businessId,
+        type: input.type || "client",
+        status: input.status || "active",
+        name,
+        phone: phoneDigits,
+        whatsapp: phoneDigits,
+        email: input.email?.trim() || null,
+        company: input.company?.trim() || null,
+        description: input.notes?.trim() || null,
+        source: "WhatsApp",
+        customFields: (input.temperature ? { temperature: input.temperature } : {}) as object,
+        priority:
+          input.temperature === "HOT"
+            ? "urgent"
+            : input.temperature === "WARM"
+              ? "medium"
+              : "low",
+      },
+    });
+  }
+
+  let newLabels = conv.labels || [];
+  if (input.temperature) {
+    newLabels = applyTemperatureLabel(newLabels, input.temperature);
+  }
+
+  await prisma.whatsAppConversation.update({
+    where: { id: conversationId },
+    data: {
+      contactId: contact.id,
+      contactName: name,
+      company: contact.company,
+      labels: newLabels,
+    },
+  });
+
+  await recordAudit({
+    businessId,
+    actorUserId: userId,
+    action: "save_as_contact",
+    entityType: "contact",
+    entityId: contact.id,
+    metadata: { conversationId, alreadyExisted, name, type: contact.type },
+  });
+
+  return { contact, alreadyExisted };
+}
+
+export async function convertLeadToContact(
+  userId: string,
+  conversationId: string
+) {
+  const businessId = await requireBusiness(userId);
+  const scope = await conversationScopeWhere(userId, businessId);
+  const conv = await prisma.whatsAppConversation.findFirst({
+    where: { id: conversationId, ...(scope as object) } as never,
+  });
+  if (!conv) throw new Error("Conversation not found");
+  if (!conv.contactId) {
+    throw new Error("No CRM contact linked to this conversation. Please save as contact first.");
+  }
+
+  const contact = await prisma.contact.findFirst({
+    where: { id: conv.contactId, businessId, deletedAt: null },
+  });
+  if (!contact) throw new Error("Linked contact not found");
+  if (contact.type === "client") {
+    return { contact, alreadyClient: true, message: "Contact is already a Client" };
+  }
+
+  const updated = await prisma.contact.update({
+    where: { id: contact.id },
+    data: {
+      type: "client",
+      status: "active",
+    },
+  });
+
+  await recordAudit({
+    businessId,
+    actorUserId: userId,
+    action: "convert_lead_to_client",
+    entityType: "contact",
+    entityId: contact.id,
+    metadata: { conversationId },
+  });
+
+  return {
+    contact: updated,
+    alreadyClient: false,
+    message: "Lead converted to Client successfully",
+  };
+}
+
+export async function setConversationTemperature(
+  userId: string,
+  conversationId: string,
+  temperature: "HOT" | "WARM" | "COLD" | "NONE"
+) {
+  const businessId = await requireBusiness(userId);
+  const scope = await conversationScopeWhere(userId, businessId);
+  const conv = await prisma.whatsAppConversation.findFirst({
+    where: { id: conversationId, ...(scope as object) } as never,
+  });
+  if (!conv) throw new Error("Conversation not found");
+
+  const newLabels = applyTemperatureLabel(conv.labels || [], temperature);
+  await prisma.whatsAppConversation.update({
+    where: { id: conversationId },
+    data: { labels: newLabels },
+  });
+
+  if (conv.contactId) {
+    const contact = await prisma.contact.findFirst({
+      where: { id: conv.contactId, businessId, deletedAt: null },
+    });
+    if (contact) {
+      const mergedCustom = {
+        ...((contact.customFields as Record<string, unknown>) || {}),
+        temperature: temperature === "NONE" ? null : temperature,
+      };
+      await prisma.contact.update({
+        where: { id: contact.id },
+        data: {
+          customFields: mergedCustom as object,
+          priority:
+            temperature === "HOT"
+              ? "urgent"
+              : temperature === "WARM"
+                ? "medium"
+                : temperature === "COLD"
+                  ? "low"
+                  : contact.priority,
+        },
+      });
+    }
+  }
+
+  await recordAudit({
+    businessId,
+    actorUserId: userId,
+    action: "set_temperature",
+    entityType: "whatsapp_conversation",
+    entityId: conversationId,
+    metadata: {
+      temperature,
+      changedByUserId: userId,
+      timestamp: new Date().toISOString(),
+    },
+  });
+
+  return { success: true, temperature, labels: newLabels };
+}
+
+export async function archiveConversation(
+  userId: string,
+  conversationId: string,
+  archive = true
+) {
+  const businessId = await requireBusiness(userId);
+  const scope = await conversationScopeWhere(userId, businessId);
+  const conv = await prisma.whatsAppConversation.findFirst({
+    where: { id: conversationId, ...(scope as object) } as never,
+  });
+  if (!conv) throw new Error("Conversation not found");
+
+  let labels = conv.labels || [];
+  if (archive) {
+    labels = Array.from(
+      new Set([...labels.filter((l) => l !== "Archived"), "Archived"])
+    );
+  } else {
+    labels = labels.filter((l) => l !== "Archived");
+  }
+
+  const updated = await prisma.whatsAppConversation.update({
+    where: { id: conversationId },
+    data: {
+      status: archive ? "closed" : "open",
+      labels,
+    },
+  });
+
+  await recordAudit({
+    businessId,
+    actorUserId: userId,
+    action: archive ? "archive_conversation" : "unarchive_conversation",
+    entityType: "whatsapp_conversation",
+    entityId: conversationId,
+  });
+
+  return { success: true, status: updated.status, labels: updated.labels };
+}
+
+export async function clearChatHistory(userId: string, conversationId: string) {
+  const businessId = await requireBusiness(userId);
+  const scope = await conversationScopeWhere(userId, businessId);
+  const conv = await prisma.whatsAppConversation.findFirst({
+    where: { id: conversationId, ...(scope as object) } as never,
+  });
+  if (!conv) throw new Error("Conversation not found");
+
+  const result = await prisma.$transaction(async (tx) => {
+    // 1. Delete only WhatsAppMessage records matching both conversationId AND businessId
+    const deleted = await tx.whatsAppMessage.deleteMany({
+      where: { conversationId, businessId },
+    });
+
+    // 2. Reset conversation lastMessage preview pointers and unreadCount
+    await tx.whatsAppConversation.update({
+      where: { id: conversationId },
+      data: {
+        lastMessagePreview: null,
+        lastMessageAt: null,
+        lastMessageDirection: null,
+        unreadCount: 0,
+      },
+    });
+
+    // 3. Record audit trail
+    await recordAudit({
+      businessId,
+      actorUserId: userId,
+      action: "clear_chat_history",
+      entityType: "whatsapp_conversation",
+      entityId: conversationId,
+      metadata: { deletedCount: deleted.count, phone: conv.phone },
+    });
+
+    return { success: true, count: deleted.count };
+  });
+
+  return result;
+}
+
+export async function setConversationReadState(
+  userId: string,
+  conversationId: string,
+  unread: boolean
+) {
+  const businessId = await requireBusiness(userId);
+  const scope = await conversationScopeWhere(userId, businessId);
+  const conv = await prisma.whatsAppConversation.findFirst({
+    where: { id: conversationId, ...(scope as object) } as never,
+  });
+  if (!conv) throw new Error("Conversation not found");
+
+  const updated = await prisma.whatsAppConversation.update({
+    where: { id: conversationId },
+    data: { unreadCount: unread ? 1 : 0 },
+  });
+
+  return { success: true, unreadCount: updated.unreadCount };
+}
+
+export async function blockContact(
+  userId: string,
+  conversationId: string,
+  block: boolean
+) {
+  const businessId = await requireBusiness(userId);
+  const scope = await conversationScopeWhere(userId, businessId);
+  const conv = await prisma.whatsAppConversation.findFirst({
+    where: { id: conversationId, ...(scope as object) } as never,
+  });
+  if (!conv) throw new Error("Conversation not found");
+
+  const updated = await prisma.whatsAppConversation.update({
+    where: { id: conversationId },
+    data: { isBlocked: block },
+  });
+
+  await recordAudit({
+    businessId,
+    actorUserId: userId,
+    action: block ? "block_contact" : "unblock_contact",
+    entityType: "whatsapp_conversation",
+    entityId: conversationId,
+    metadata: { phone: conv.phone },
+  });
+
+  return { success: true, isBlocked: updated.isBlocked };
+}
+
+export async function deleteLinkedContact(
+  userId: string,
+  conversationId: string
+) {
+  const businessId = await requireBusiness(userId);
+  const scope = await conversationScopeWhere(userId, businessId);
+  const conv = await prisma.whatsAppConversation.findFirst({
+    where: { id: conversationId, ...(scope as object) } as never,
+  });
+  if (!conv) throw new Error("Conversation not found");
+  if (!conv.contactId) throw new Error("No contact linked to this conversation");
+
+  const contact = await prisma.contact.findFirst({
+    where: { id: conv.contactId, businessId, deletedAt: null },
+  });
+  if (!contact) throw new Error("Contact not found");
+
+  await prisma.$transaction(async (tx) => {
+    await tx.contact.update({
+      where: { id: contact.id },
+      data: {
+        deletedAt: new Date(),
+        deletedByUserId: userId,
+      },
+    });
+
+    await tx.whatsAppConversation.update({
+      where: { id: conversationId },
+      data: { contactId: null },
+    });
+
+    await recordAudit({
+      businessId,
+      actorUserId: userId,
+      action: "delete_contact",
+      entityType: "contact",
+      entityId: contact.id,
+      metadata: { conversationId, contactName: contact.name },
+    });
+  });
+
+  return { success: true };
+}
+
+export async function restoreLinkedContact(
+  userId: string,
+  conversationId: string
+) {
+  const businessId = await requireBusiness(userId);
+  const scope = await conversationScopeWhere(userId, businessId);
+  const conv = await prisma.whatsAppConversation.findFirst({
+    where: { id: conversationId, ...(scope as object) } as never,
+  });
+  if (!conv) throw new Error("Conversation not found");
+
+  // Check recent audit log for this conversation
+  const lastDeleteAudit = await prisma.auditLog.findFirst({
+    where: {
+      businessId,
+      action: "delete_contact",
+      entityType: "contact",
+    },
+    orderBy: { createdAt: "desc" },
+  });
+
+  let contact = null;
+  if (lastDeleteAudit?.entityId) {
+    contact = await prisma.contact.findFirst({
+      where: { id: lastDeleteAudit.entityId, businessId, deletedAt: { not: null } },
+    });
+  }
+
+  if (!contact) {
+    const last10 = conv.phone.replace(/\D/g, "").slice(-10);
+    contact = await prisma.contact.findFirst({
+      where: {
+        businessId,
+        deletedAt: { not: null },
+        OR: [
+          { phone: { endsWith: last10 } },
+          { whatsapp: { endsWith: last10 } },
+        ],
+      },
+      orderBy: { deletedAt: "desc" },
+    });
+  }
+  if (!contact) throw new Error("No archived/deleted contact found to restore for this phone");
+
+  await prisma.$transaction(async (tx) => {
+    await tx.contact.update({
+      where: { id: contact.id },
+      data: {
+        deletedAt: null,
+        deletedByUserId: null,
+      },
+    });
+
+    await tx.whatsAppConversation.update({
+      where: { id: conversationId },
+      data: { contactId: contact.id },
+    });
+
+    await recordAudit({
+      businessId,
+      actorUserId: userId,
+      action: "restore_contact",
+      entityType: "contact",
+      entityId: contact.id,
+      metadata: { conversationId, contactName: contact.name },
+    });
+  });
+
+  return { success: true, contact };
+}
+
+export async function deleteConversation(
+  userId: string,
+  conversationId: string
+) {
+  const businessId = await requireBusiness(userId);
+  const scope = await conversationScopeWhere(userId, businessId);
+  const conv = await prisma.whatsAppConversation.findFirst({
+    where: { id: conversationId, ...(scope as object) } as never,
+  });
+  if (!conv) throw new Error("Conversation not found");
+
+  const labels = Array.from(
+    new Set([...(conv.labels || []).filter((l) => l !== "Deleted"), "Deleted"])
+  );
+  await prisma.$transaction(async (tx) => {
+    await tx.whatsAppConversation.update({
+      where: { id: conversationId },
+      data: {
+        status: "closed",
+        labels,
+      },
+    });
+
+    await recordAudit({
+      businessId,
+      actorUserId: userId,
+      action: "delete_whatsapp_conversation",
+      entityType: "whatsapp_conversation",
+      entityId: conversationId,
+    });
+  });
+
+  return { success: true };
+}

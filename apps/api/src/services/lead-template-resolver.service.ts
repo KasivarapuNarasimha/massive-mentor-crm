@@ -131,7 +131,7 @@ export function normalizeIndianE164Phone(rawPhone: string | null | undefined): {
 export function extractProductInterest(contact: ContactLeadFields): string {
   const cf = contact.customFields as Record<string, unknown> | null | undefined;
   if (cf && typeof cf === "object") {
-    for (const key of ["service", "services", "product", "products", "interestedIn", "interested_in", "program", "course", "requirement"]) {
+    for (const key of ["service", "services", "product", "products", "interest", "interestedIn", "interested_in", "program", "course", "requirement"]) {
       const val = (cf as Record<string, unknown>)[key];
       if (typeof val === "string" && val.trim()) return val.trim();
       if (Array.isArray(val) && val.length > 0) {
