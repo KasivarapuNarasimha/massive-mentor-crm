@@ -10,6 +10,7 @@ import { api, API_BASE_URL } from "@/lib/api";
 import { toast } from "sonner";
 import { emitDataChanged, useDataVersion } from "@/lib/data-events";
 import { SendMediaModal } from "@/components/media/SendMediaModal";
+import { canUseNativeCamera, capturePhotoForUpload } from "@/lib/native-camera";
 
 export type MediaAsset = {
   id: string;
@@ -117,6 +118,7 @@ export function MediaLibraryDashboard() {
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
+  const [nativeCamera, setNativeCamera] = useState(false);
   const [newFolder, setNewFolder] = useState("");
   const [detail, setDetail] = useState<MediaAsset | null>(null);
   const [menuId, setMenuId] = useState<string | null>(null);
@@ -155,6 +157,10 @@ export function MediaLibraryDashboard() {
   const [previewMode, setPreviewMode] = useState<"detail" | "preview" | "timeline" | "versions">(
     "detail"
   );
+
+  useEffect(() => {
+    setNativeCamera(canUseNativeCamera());
+  }, []);
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -562,21 +568,56 @@ export function MediaLibraryDashboard() {
           ))}
         </div>
         {canManage && tab === "library" && (
-          <label
-            className={`mm-btn mm-btn-primary h-9 min-h-9 px-3 text-xs cursor-pointer ${
-              uploading ? "mm-btn-loading" : ""
-            }`}
-          >
-            {uploading ? "Uploading…" : "Upload files"}
-            <input
-              type="file"
-              className="hidden"
-              accept={MEDIA_ACCEPT}
-              multiple
-              disabled={uploading}
-              onChange={onUpload}
-            />
-          </label>
+          <div className="flex items-center gap-2">
+            {nativeCamera && (
+              <button
+                type="button"
+                disabled={uploading}
+                className="mm-btn mm-btn-secondary h-9 min-h-9 px-3 text-xs"
+                onClick={async () => {
+                  const shot = await capturePhotoForUpload({ source: "prompt" });
+                  if (!shot?.file) return;
+                  setUploading(true);
+                  setUploadProgress([{ name: shot.file.name, status: "uploading" }]);
+                  const r = await uploadOne(shot.file);
+                  setUploadProgress([
+                    {
+                      name: shot.file.name,
+                      status: r.ok ? (r.skipped ? "skipped" : "done") : "error",
+                      error: r.ok ? undefined : r.error,
+                    },
+                  ]);
+                  setUploading(false);
+                  if (r.ok) {
+                    toast.success("Photo uploaded");
+                    emitDataChanged({ module: "document", action: "create" });
+                    void load();
+                  } else if (!("duplicate" in r && r.duplicate)) {
+                    toast.error(r.error || "Upload failed");
+                  } else {
+                    setDupPrompt({ file: shot.file, duplicates: r.duplicates || [] });
+                  }
+                }}
+              >
+                Camera / Photos
+              </button>
+            )}
+            <label
+              className={`mm-btn mm-btn-primary h-9 min-h-9 px-3 text-xs cursor-pointer ${
+                uploading ? "mm-btn-loading" : ""
+              }`}
+            >
+              {uploading ? "Uploading…" : "Upload files"}
+              <input
+                type="file"
+                className="hidden"
+                accept={MEDIA_ACCEPT}
+                multiple
+                disabled={uploading}
+                onChange={onUpload}
+              />
+            </label>
+          </div>
         )}
       </div>
 

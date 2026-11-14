@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { useAuth } from "@/lib/auth-context";
+import { useTelephony } from "@/components/dialer/TelephonyContext";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
 import { useBusinessCurrency } from "@/lib/use-business-currency";
@@ -42,6 +43,7 @@ interface Contact {
 type FinancialStatus = "not_revenue" | "expected" | "received";
 
 export default function ClientsPage() {
+  const { openDialer } = useTelephony();
   const { token, role } = useAuth();
   const { money } = useBusinessCurrency();
   const [clients, setClients] = useState<Contact[]>([]);
@@ -362,6 +364,15 @@ export default function ClientsPage() {
                     {client.value != null ? money(client.value) : "—"}
                   </span>
                   <div className="flex gap-1.5">
+                    {client.phone && (
+                      <button
+                        onClick={() => openDialer(client.phone!, client)}
+                        className="mm-btn h-9 min-h-9 px-2.5 text-xs bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30"
+                        title="Click to Call"
+                      >
+                        📞 Call
+                      </button>
+                    )}
                     <button
                       onClick={() => openEdit(client)}
                       className="mm-btn mm-btn-secondary h-9 min-h-9 px-2.5 text-xs touch-manipulation"
@@ -416,6 +427,15 @@ export default function ClientsPage() {
                         {client.value != null ? money(client.value) : "-"}
                       </td>
                       <td className="text-right space-x-1.5">
+                        {client.phone && (
+                          <button
+                            onClick={() => openDialer(client.phone!, client)}
+                            className="mm-btn h-8 min-h-8 px-2.5 text-xs bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 font-semibold"
+                            title="Click to Call"
+                          >
+                            📞 Call
+                          </button>
+                        )}
                         <button
                           onClick={() => openEdit(client)}
                           className="mm-btn mm-btn-secondary h-8 min-h-8 px-2.5 text-xs"

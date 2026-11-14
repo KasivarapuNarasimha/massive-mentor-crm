@@ -1,5 +1,31 @@
 apply plugin: 'com.android.application'
 
+// Release upload signing — values from environment or ~/.gradle/gradle.properties only.
+// Never hardcode passwords. Never commit the keystore.
+// Props: MM_CRM_UPLOAD_STORE_FILE, MM_CRM_UPLOAD_STORE_PASSWORD,
+//        MM_CRM_UPLOAD_KEY_ALIAS, MM_CRM_UPLOAD_KEY_PASSWORD
+def mmCrmSigningValue = { String name ->
+    def fromEnv = System.getenv(name)
+    if (fromEnv != null && !fromEnv.trim().isEmpty()) {
+        return fromEnv.trim()
+    }
+    def fromProp = project.findProperty(name)
+    if (fromProp != null) {
+        def s = fromProp.toString().trim()
+        if (!s.isEmpty()) {
+            return s
+        }
+    }
+    return null
+}
+
+def mmCrmUploadStoreFile = mmCrmSigningValue('MM_CRM_UPLOAD_STORE_FILE')
+def mmCrmUploadStorePassword = mmCrmSigningValue('MM_CRM_UPLOAD_STORE_PASSWORD')
+def mmCrmUploadKeyAlias = mmCrmSigningValue('MM_CRM_UPLOAD_KEY_ALIAS')
+def mmCrmUploadKeyPassword = mmCrmSigningValue('MM_CRM_UPLOAD_KEY_PASSWORD')
+def mmCrmUploadSigningConfigured =
+    mmCrmUploadStoreFile && mmCrmUploadStorePassword && mmCrmUploadKeyAlias && mmCrmUploadKeyPassword
+
 android {
     namespace "in.massivementor.crm"
     compileSdk rootProject.ext.compileSdkVersion
@@ -16,10 +42,23 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        release {
+            if (mmCrmUploadSigningConfigured) {
+                storeFile file(mmCrmUploadStoreFile)
+                storePassword mmCrmUploadStorePassword
+                keyAlias mmCrmUploadKeyAlias
+                keyPassword mmCrmUploadKeyPassword
+            }
+        }
+    }
     buildTypes {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            if (mmCrmUploadSigningConfigured) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 }

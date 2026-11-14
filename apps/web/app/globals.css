@@ -325,6 +325,39 @@ body {
     font-size: 16px;
     min-height: 44px;
   }
+  /* Prevent Android/iOS WebView focus zoom + improve touch inputs */
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+  /* Reduce accidental horizontal scroll from wide tables */
+  .mm-table-wrap,
+  .mm-card {
+    max-width: 100%;
+  }
+}
+
+/* Capacitor native WebView — installed by capacitor-bridge.ts */
+html.mm-capacitor-native {
+  overscroll-behavior-y: none;
+}
+html.mm-capacitor-native body {
+  /* Offline banner offset when shown */
+  padding-top: var(--mm-native-offline-offset, 0px);
+}
+
+/* Mobile dialog/sheet usability (browser + WebView) */
+@media (max-width: 767px) {
+  [role="dialog"],
+  .mm-modal,
+  .fixed.inset-0 > .mm-card,
+  .fixed.inset-0 > div[class*="rounded"] {
+    max-height: min(92dvh, 100%);
+  }
+  [role="dialog"] {
+    overscroll-behavior: contain;
+  }
 }
 
 @media (min-width: 768px) {

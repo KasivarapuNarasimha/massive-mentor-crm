@@ -57,7 +57,7 @@ async function upsertToken(opts: {
       installId,
       platform,
       token: opts.token,
-      provider: "fcm",
+      provider: platform === "ios" ? "apns" : "fcm",
       appId: APP_ID,
       businessId: opts.businessId || null,
     },

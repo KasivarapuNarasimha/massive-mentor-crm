@@ -36,13 +36,12 @@ export function generateTempPassword(length = 10): string {
 export function normalizeLoginPassword(password: string): string {
   if (typeof password !== "string") return "";
   // Outer ends only (not internal spaces). Includes NBSP, ZWSP, BOM common in email copy.
-  return password.replace(
-    /^[\s\u00A0\u1680\u2000-\u200A\u200B\u200C\u200D\u2028\u2029\u202F\u205F\u3000\uFEFF]+|[\s\u00A0\u1680\u2000-\u200A\u200B\u200C\u200D\u2028\u2029\u202F\u205F\u3000\uFEFF]+$/g,
-    ""
-  );
+  const wsGroup = "(?:[\\s\\u00A0\\u1680\\u2000-\\u200B\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF]|\\u200C|\\u200D)";
+  const edgeRegex = new RegExp(`^${wsGroup}+|${wsGroup}+$`, "g");
+  return password.replace(edgeRegex, "");
 }
 
 /** True if string contains any whitespace (including NBSP / zero-width). */
 export function passwordContainsWhitespace(password: string): boolean {
-  return /[\s\u00A0\u200B\u200C\u200D\uFEFF]/.test(password);
+  return /[\s\u00A0\u200B\uFEFF]|\u200C|\u200D/.test(password);
 }

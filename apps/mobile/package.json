@@ -4,8 +4,11 @@
   "private": true,
   "description": "Massive Mentor CRM — Capacitor Android/iOS shell (loads hosted CRM)",
   "scripts": {
-    "sync": "npx cap sync android",
+    "sync": "npx cap sync",
+    "sync:android": "npx cap sync android",
+    "sync:ios": "npx cap sync ios",
     "open:android": "npx cap open android",
+    "open:ios": "npx cap open ios",
     "build:android": "npx cap sync android && cd android && gradlew.bat assembleDebug",
     "build:android:release": "npx cap sync android && cd android && gradlew.bat bundleRelease",
     "doctor": "npx cap doctor"

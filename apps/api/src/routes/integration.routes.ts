@@ -13,6 +13,12 @@ import {
   setWhatsAppPreferredModeHandler,
   confirmBasicWhatsAppHandler,
 } from "../controllers/integration.controller.js";
+import {
+  createWebhookCredentialHandler,
+  listWebhookCredentialsHandler,
+  rotateWebhookCredentialHandler,
+  revokeWebhookCredentialHandler,
+} from "../controllers/webhook-credential.controller.js";
 import { requireAuth } from "../middleware/auth.js";
 
 const router: Router = Router();
@@ -32,5 +38,11 @@ router.post("/whatsapp/send", requireAuth, sendWhatsApp);
 router.get("/whatsapp/history", requireAuth, listWhatsAppHistory);
 router.post("/gmail/send", requireAuth, sendGmailHandler);
 router.post("/calendar/event", requireAuth, createCalendarEventHandler);
+
+// Inbound Webhook API Key Management (Tenant Admin Only)
+router.get("/webhook/credentials", requireAuth, listWebhookCredentialsHandler);
+router.post("/webhook/credentials", requireAuth, createWebhookCredentialHandler);
+router.post("/webhook/credentials/rotate", requireAuth, rotateWebhookCredentialHandler);
+router.post("/webhook/credentials/revoke", requireAuth, revokeWebhookCredentialHandler);
 
 export default router;

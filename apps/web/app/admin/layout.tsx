@@ -76,7 +76,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       <div className={`hidden lg:block shrink-0 ${SIDEBAR_WIDTH}`} aria-hidden />
 
       <aside
-        className={`hidden lg:flex ${SIDEBAR_WIDTH} flex-col border-r border-border bg-card fixed left-0 top-0 z-30 h-dvh overflow-hidden`}
+        className={`hidden lg:flex ${SIDEBAR_WIDTH} flex-col border-r border-border bg-card fixed left-0 top-0 z-30 h-dvh`}
       >
         <div className="p-5 border-b border-border shrink-0">
           <div className="text-xs uppercase tracking-widest text-violet-500 dark:text-violet-400/90 mb-1">
@@ -106,12 +106,12 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             );
           })}
         </nav>
-        <div className="p-3 border-t border-border space-y-2 shrink-0">
-          <ThemeToggle className="w-full" showLabel />
+        <div className="p-3 border-t border-border space-y-2 shrink-0 relative">
+          <ThemeToggle className="w-full" showLabel placement="top" />
           <button
             type="button"
             onClick={logout}
-            className="w-full text-left px-3 py-2.5 rounded-xl text-sm text-red-600 dark:text-red-400 hover:bg-red-500/10"
+            className="w-full text-left px-3 py-2.5 rounded-xl text-sm font-medium text-red-600 dark:text-red-400 hover:bg-red-500/10 transition-colors"
           >
             Sign out
           </button>
@@ -122,7 +122,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         <header className="lg:hidden sticky top-0 z-40 border-b border-border bg-background/95 backdrop-blur px-3 py-3 flex items-center justify-between gap-2">
           <div className="font-semibold text-sm text-foreground">Super Admin</div>
           <div className="flex items-center gap-1">
-            <ThemeToggle showLabel={false} />
+            <ThemeToggle showLabel={false} placement="bottom" />
             <button
               type="button"
               onClick={logout}

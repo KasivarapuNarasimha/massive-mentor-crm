@@ -973,6 +973,8 @@ async function importContactRows(
     source: string | null;
     description: string | null;
     customFields: object;
+    /** Only set on genuine creates — never on matched updates */
+    importBatchId?: string | null;
     _rowNum: number;
     _existingId?: string;
   };
@@ -1131,6 +1133,34 @@ async function importContactRows(
     }
   }
 
+  // One ImportBatch per import run (when tenant is known). Only NEW creates get stamped.
+  let importBatchId: string | null = null;
+  if (businessId) {
+    try {
+      const batch = await prisma.importBatch.create({
+        data: {
+          businessId,
+          actorUserId: userId,
+          filename: filename || null,
+          createdCount: 0,
+          updatedCount: updated,
+        },
+        select: { id: true },
+      });
+      importBatchId = batch.id;
+    } catch (e) {
+      console.warn(
+        "[import] ImportBatch create skipped:",
+        e instanceof Error ? e.message : e
+      );
+    }
+  }
+  if (importBatchId) {
+    for (const row of toCreate) {
+      row.importBatchId = importBatchId;
+    }
+  }
+
   const BATCH = 500;
   for (let i = 0; i < toCreate.length; i += BATCH) {
     const chunk = toCreate.slice(i, i + BATCH);
@@ -1150,6 +1180,7 @@ async function importContactRows(
           source: d.source,
           description: d.description,
           customFields: d.customFields,
+          ...(d.importBatchId ? { importBatchId: d.importBatchId } : {}),
         })),
         skipDuplicates: true,
       });
@@ -1182,6 +1213,15 @@ async function importContactRows(
         }
       }
     }
+  }
+
+  if (importBatchId) {
+    await prisma.importBatch
+      .update({
+        where: { id: importBatchId },
+        data: { createdCount: imported, updatedCount: updated },
+      })
+      .catch(() => undefined);
   }
 
   const errorLines = errors.slice(0, 50).map(formatRowError);

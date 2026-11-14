@@ -45,6 +45,23 @@
 	</array>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>in.massivementor.crm</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>massivementor</string>
+			</array>
+		</dict>
+	</array>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>remote-notification</string>
+	</array>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>NSCameraUsageDescription</key>
 	<string>Massive Mentor CRM uses the camera to capture photos for your Media Library and CRM records.</string>
 	<key>NSPhotoLibraryUsageDescription</key>

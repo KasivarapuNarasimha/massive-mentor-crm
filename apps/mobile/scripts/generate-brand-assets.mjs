@@ -140,4 +140,17 @@ fs.copyFileSync(
   path.join(drawable, "splash.png")
 );
 
-console.log("Brand assets generated:", { ICON_DIR, SPLASH_DIR });
+// iOS assets mapping
+const IOS_APPICON_DIR = path.join(ROOT, "ios", "App", "App", "Assets.xcassets", "AppIcon.appiconset");
+const IOS_SPLASH_DIR = path.join(ROOT, "ios", "App", "App", "Assets.xcassets", "Splash.imageset");
+if (fs.existsSync(IOS_APPICON_DIR)) {
+  fs.copyFileSync(path.join(ICON_DIR, "icon-1024.png"), path.join(IOS_APPICON_DIR, "AppIcon-512@2x.png"));
+}
+if (fs.existsSync(IOS_SPLASH_DIR)) {
+  const splashMaster = path.join(SPLASH_DIR, "splash-2732x2732.png");
+  fs.copyFileSync(splashMaster, path.join(IOS_SPLASH_DIR, "splash-2732x2732.png"));
+  fs.copyFileSync(splashMaster, path.join(IOS_SPLASH_DIR, "splash-2732x2732-1.png"));
+  fs.copyFileSync(splashMaster, path.join(IOS_SPLASH_DIR, "splash-2732x2732-2.png"));
+}
+
+console.log("Brand assets generated:", { ICON_DIR, SPLASH_DIR, IOS_APPICON_DIR, IOS_SPLASH_DIR });

@@ -15,6 +15,10 @@ import {
   unlockTeamActivitySound,
   type TeamActivityStreamEvent,
 } from "@/lib/team-activity-realtime";
+import {
+  TEAM_ACTIVITY_NOTIF_EVENT,
+  type TeamActivityNotifDetail,
+} from "@/lib/team-activity-events";
 
 /**
  * Cross-CRM live team activity toasts (Business Admin / CEO only).
@@ -64,10 +68,10 @@ export function TeamActivityToaster() {
   useEffect(() => {
     if (!token || !canListen) return;
 
-    const onEvent = (payload: TeamActivityStreamEvent) => {
-      const id =
-        payload.eventId ||
-        `${payload.at}-${payload.actorUserId}-${payload.action}-${payload.entityId}`;
+    /** When SSE is healthy, ignore poll-fed fallback toasts (same event may arrive both ways). */
+    let sseOpen = false;
+
+    const showToast = (id: string, title: string, message: string) => {
       if (seenRef.current.has(id)) return;
       seenRef.current.add(id);
       if (seenRef.current.size > 200) {
@@ -75,17 +79,10 @@ export function TeamActivityToaster() {
         if (first) seenRef.current.delete(first);
       }
 
-      const title = payload.title || "New Team Activity";
-      const message = payload.message || "A team member performed a CRM action";
-
-      // If sound is still locked, surface the enable control (one-time UX).
       if (needsTeamActivitySoundEnable()) {
         setShowEnableSound(true);
       }
 
-      // Render toast first (do not depend on audio). Use top-center to match
-      // ThemeAwareToaster — bottom-right was easy to miss behind CRM chrome.
-      // Independent of browser Notification permission.
       toast.custom(
         (t) => (
           <div
@@ -138,8 +135,39 @@ export function TeamActivityToaster() {
       playTeamActivitySound();
     };
 
-    const disconnect = connectTeamActivityStream(token, onEvent);
-    return () => disconnect();
+    const onEvent = (payload: TeamActivityStreamEvent) => {
+      const id =
+        payload.eventId ||
+        `${payload.at}-${payload.actorUserId}-${payload.action}-${payload.entityId}`;
+      showToast(
+        id,
+        payload.title || "New Team Activity",
+        payload.message || "A team member performed a CRM action"
+      );
+    };
+
+    const onNotifFallback = (ev: Event) => {
+      // Only when SSE is down — reuses DashboardShell's existing notification poll
+      if (sseOpen) return;
+      const detail = (ev as CustomEvent<TeamActivityNotifDetail>).detail;
+      if (!detail?.id) return;
+      showToast(
+        `notif:${detail.id}`,
+        detail.title || "New Team Activity",
+        detail.message || "A team member performed a CRM action"
+      );
+    };
+
+    const disconnect = connectTeamActivityStream(token, onEvent, {
+      onStatus: (s) => {
+        sseOpen = s === "open";
+      },
+    });
+    window.addEventListener(TEAM_ACTIVITY_NOTIF_EVENT, onNotifFallback);
+    return () => {
+      disconnect();
+      window.removeEventListener(TEAM_ACTIVITY_NOTIF_EVENT, onNotifFallback);
+    };
   }, [token, canListen, refreshEnablePrompt]);
 
   const onEnableSound = () => {

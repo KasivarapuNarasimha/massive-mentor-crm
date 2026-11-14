@@ -58,6 +58,11 @@ export async function listContacts(req: AuthenticatedRequest, res: Response) {
     const status = getQueryParam(req, "status");
     const search = getQueryParam(req, "search");
     const assignedTo = getQueryParam(req, "assignedTo");
+    const leadAgeRaw = (getQueryParam(req, "leadAge") || "").toLowerCase();
+    const leadAge =
+      leadAgeRaw === "new" || leadAgeRaw === "old" || leadAgeRaw === "all"
+        ? (leadAgeRaw as "new" | "old" | "all")
+        : undefined;
     const limitRaw = getQueryParam(req, "limit");
     const pageRaw = getQueryParam(req, "page");
     const pageSizeRaw = getQueryParam(req, "pageSize");
@@ -72,6 +77,7 @@ export async function listContacts(req: AuthenticatedRequest, res: Response) {
       status,
       search,
       assignedTo: assignedTo || undefined,
+      leadAge,
       limit,
       page,
       pageSize,
@@ -88,6 +94,7 @@ export async function listContacts(req: AuthenticatedRequest, res: Response) {
         page: result.page,
         pageSize: result.pageSize,
         totalPages: result.totalPages,
+        ...(result.ageCounts ? { ageCounts: result.ageCounts } : {}),
       },
     });
   } catch (error: unknown) {
@@ -338,6 +345,8 @@ export async function bulkAssignLeadsHandler(req: AuthenticatedRequest, res: Res
         : typeof req.body?.currentAssignedTo === "string"
           ? req.body.currentAssignedTo
           : undefined;
+    const leadAgeRaw = typeof req.body?.leadAge === "string" ? req.body.leadAge.toLowerCase() : undefined;
+    const leadAge = leadAgeRaw === "new" || leadAgeRaw === "old" ? (leadAgeRaw as "new" | "old") : undefined;
     const assigneeIdsRaw = req.body?.assigneeIds ?? req.body?.memberIds;
     const assigneeIds = Array.isArray(assigneeIdsRaw)
       ? (assigneeIdsRaw as unknown[]).map((id) => String(id || "").trim()).filter(Boolean)
@@ -352,6 +361,7 @@ export async function bulkAssignLeadsHandler(req: AuthenticatedRequest, res: Res
       search: typeof req.body?.search === "string" ? req.body.search : undefined,
       status: typeof req.body?.status === "string" ? req.body.status : undefined,
       filterAssignedTo,
+      leadAge,
       notes: typeof req.body?.notes === "string" ? req.body.notes : undefined,
       dryRun,
     });
@@ -897,6 +907,9 @@ export async function listMeetings(req: AuthenticatedRequest, res: Response) {
     const result = await getMeetings(req.user.id, {
       contactId: getQueryParam(req, "contactId"),
       dealId: getQueryParam(req, "dealId"),
+      organizerId: getQueryParam(req, "organizerId") || getQueryParam(req, "userId"),
+      from: getQueryParam(req, "from"),
+      to: getQueryParam(req, "to"),
       search: getQueryParam(req, "search"),
       page: getQueryParam(req, "page") ? parseInt(getQueryParam(req, "page")!, 10) : undefined,
       pageSize: getQueryParam(req, "pageSize")

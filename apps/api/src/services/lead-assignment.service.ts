@@ -6,13 +6,14 @@
  * - Transactional updates in batches of 1,000
  */
 import { prisma } from "../lib/prisma.js";
-import { getUserBusinessId } from "./field-engine.service.js";
+import { requireActiveBusinessAssignee } from "./lead-assignment-safety.service.js";
 import { recordAudit } from "./audit.service.js";
 import { scheduleFollowupRefresh } from "./followup-engine.service.js";
 import {
   andTenant,
   buildCrmScope,
-  resolveActorRole,
+  resolveLeadWriteContext,
+  type LeadWriteContext,
 } from "./tenant-scope.service.js";
 import {
   BULK_LEAD_CHUNK,
@@ -49,48 +50,21 @@ const HISTORY_ADMIN_ROLES = new Set([
   "super_admin",
 ]);
 
-export async function canViewAssignmentHistory(userId: string): Promise<boolean> {
-  const role = await resolveActorRole(userId);
+export async function canViewAssignmentHistory(userId: string, context?: LeadWriteContext): Promise<boolean> {
+  const { role } = context || await resolveLeadWriteContext(userId);
   return HISTORY_ADMIN_ROLES.has(role) || role.includes("admin");
 }
 
 /** Active workspace members only (not disabled). Any bulk-editor can list for Assign To. */
-export async function listAssignableMembers(actorUserId: string): Promise<AssignableMember[]> {
-  if (!(await canBulkEditLeads(actorUserId))) {
+export async function listAssignableMembers(actorUserId: string, writeContext?: LeadWriteContext): Promise<AssignableMember[]> {
+  const context = writeContext || await resolveLeadWriteContext(actorUserId);
+  if (!(await canBulkEditLeads(actorUserId, context))) {
     throw new Error("You do not have permission to assign leads");
   }
-  const businessId = await getUserBusinessId(actorUserId);
-  if (!businessId) {
-    // Solo user — only themselves if active
-    const me = await prisma.user.findUnique({
-      where: { id: actorUserId },
-      select: {
-        id: true,
-        name: true,
-        email: true,
-        phone: true,
-        employeeCode: true,
-        username: true,
-        role: true,
-        isDisabled: true,
-      },
-    });
-    if (!me || me.isDisabled) return [];
-    return [
-      {
-        id: me.id,
-        name: me.name,
-        email: me.email,
-        phone: me.phone,
-        employeeCode: me.employeeCode,
-        username: me.username,
-        role: me.role,
-      },
-    ];
-  }
+  const { businessId } = context;
 
   const members = await prisma.businessMember.findMany({
-    where: { businessId },
+    where: { businessId, user: { isDisabled: false } },
     include: {
       user: {
         select: {
@@ -160,8 +134,10 @@ async function collectTargetLeadIds(
     search?: string;
     status?: string;
     assignedTo?: string;
+    leadAge?: "new" | "old";
+    writeContext: LeadWriteContext;
   }
-): Promise<{ targetIds: string[]; matched: number; requested: number }> {
+): Promise<{ targetIds: string[]; targetOwners: Map<string, string | null>; matched: number; requested: number }> {
   const scopeMode = input.scope === "first_n" || input.scope === "all_filtered" ? input.scope : "ids";
   const filters = {
     search: input.search?.trim() || undefined,
@@ -175,8 +151,9 @@ async function collectTargetLeadIds(
     if (unique.length > BULK_LEAD_MAX_ROWS) {
       throw new Error(`Maximum ${BULK_LEAD_MAX_ROWS.toLocaleString()} leads per assignment`);
     }
-    const crmScope = await buildCrmScope(userId);
+    const crmScope = await buildCrmScope(userId, input.writeContext);
     const valid: string[] = [];
+    const targetOwners = new Map<string, string | null>();
     for (let i = 0; i < unique.length; i += BULK_LEAD_CHUNK) {
       const chunk = unique.slice(i, i + BULK_LEAD_CHUNK);
       const found = await prisma.contact.findMany({
@@ -184,12 +161,20 @@ async function collectTargetLeadIds(
           id: { in: chunk },
           type: "lead",
           deletedAt: null,
+          ...(filters.assignedTo === "unassigned"
+            ? { assignedTo: null }
+            : filters.assignedTo
+              ? { assignedTo: filters.assignedTo }
+              : {}),
         }) as never,
-        select: { id: true },
+        select: { id: true, assignedTo: true },
       });
-      valid.push(...found.map((c) => c.id));
+      for (const c of found) {
+        valid.push(c.id);
+        targetOwners.set(c.id, c.assignedTo ?? null);
+      }
     }
-    return { targetIds: valid, matched: unique.length, requested: unique.length };
+    return { targetIds: valid, targetOwners, matched: unique.length, requested: unique.length };
   }
 
   const where = await buildContactListWhere(userId, {
@@ -197,9 +182,10 @@ async function collectTargetLeadIds(
     search: filters.search,
     status: filters.status,
     assignedTo: filters.assignedTo,
+    leadAge: input.leadAge,
     trashOnly: false,
     includeDeleted: false,
-  });
+  }, input.writeContext);
   const matched = await prisma.contact.count({ where: where as never });
   if (matched === 0) throw new Error("No leads match the current filters");
   if (matched > BULK_LEAD_MAX_ROWS && scopeMode === "all_filtered") {
@@ -224,6 +210,7 @@ async function collectTargetLeadIds(
   }
 
   const collected: string[] = [];
+  const targetOwners = new Map<string, string | null>();
   let cursorUpdatedAt: Date | null = null;
   let cursorId: string | null = null;
   while (collected.length < limit) {
@@ -237,20 +224,23 @@ async function collectTargetLeadIds(
             ],
           }
         : null;
-    const batch: Array<{ id: string; updatedAt: Date }> = await prisma.contact.findMany({
+    const batch: Array<{ id: string; updatedAt: Date; assignedTo?: string | null }> = await prisma.contact.findMany({
       where: (keyset ? { AND: [where, keyset] } : where) as never,
-      select: { id: true, updatedAt: true },
+      select: { id: true, updatedAt: true, assignedTo: true },
       orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
       take,
     });
     if (!batch.length) break;
-    collected.push(...batch.map((c: { id: string }) => c.id));
+    for (const c of batch) {
+      collected.push(c.id);
+      targetOwners.set(c.id, c.assignedTo ?? null);
+    }
     const last: { id: string; updatedAt: Date } = batch[batch.length - 1]!;
     cursorUpdatedAt = last.updatedAt;
     cursorId = last.id;
     if (batch.length < take) break;
   }
-  return { targetIds: collected, matched, requested: limit };
+  return { targetIds: collected, targetOwners, matched, requested: limit };
 }
 
 export type SmartAssignInput = {
@@ -271,6 +261,7 @@ export type SmartAssignInput = {
   status?: string;
   /** Filter leads currently assigned to this userId (or "unassigned") */
   filterAssignedTo?: string;
+  leadAge?: "new" | "old";
   notes?: string;
   /** Preview only — no writes */
   dryRun?: boolean;
@@ -305,12 +296,13 @@ export async function smartBulkAssignLeads(
   actorUserId: string,
   input: SmartAssignInput
 ): Promise<SmartAssignResult> {
-  if (!(await canBulkEditLeads(actorUserId))) {
+  const context = await resolveLeadWriteContext(actorUserId);
+  if (!(await canBulkEditLeads(actorUserId, context))) {
     throw new Error("You do not have permission to assign leads");
   }
 
   const mode: AssignMode = input.mode === "all_members" ? "all_members" : "single";
-  const members = await listAssignableMembers(actorUserId);
+  const members = await listAssignableMembers(actorUserId, context);
   if (!members.length) throw new Error("No active workspace members available");
 
   let assignees: AssignableMember[] = [];
@@ -346,13 +338,17 @@ export async function smartBulkAssignLeads(
     assignees = [m];
   }
 
-  const { targetIds, matched, requested } = await collectTargetLeadIds(actorUserId, {
+  // Canonical filter representation: use caller filters (search, status, assignee, leadAge).
+  // Equal distribution divides matching scope leads equally among assignees without forcing "unassigned".
+  const { targetIds, targetOwners, matched, requested } = await collectTargetLeadIds(actorUserId, {
     scope: input.scope === "reassign" ? "ids" : input.scope,
     ids: input.ids,
+    writeContext: context,
     limit: input.limit,
     assignedTo: input.filterAssignedTo,
     search: input.search,
     status: input.status,
+    leadAge: input.leadAge,
   });
 
   if (!targetIds.length) {
@@ -385,59 +381,13 @@ export async function smartBulkAssignLeads(
     };
   }
 
-  const businessId = await getUserBusinessId(actorUserId);
+  const { businessId } = context;
   const actor = await prisma.user.findUnique({
     where: { id: actorUserId },
     select: { id: true, name: true, email: true },
   });
   const actorName = actor?.name?.trim() || actor?.email || actorUserId;
-  const crmScope = await buildCrmScope(actorUserId);
-
-  // No workspace: still assign (no durable history table)
-  if (!businessId) {
-    let assigned = 0;
-    const now = new Date();
-    for (const a of assignees) {
-      const ids = buckets.get(a.id) || [];
-      for (let i = 0; i < ids.length; i += BULK_LEAD_CHUNK) {
-        const chunk = ids.slice(i, i + BULK_LEAD_CHUNK);
-        const upd = await prisma.contact.updateMany({
-          where: andTenant(crmScope.where, {
-            id: { in: chunk },
-            type: "lead",
-            deletedAt: null,
-          }) as never,
-          data: { assignedTo: a.id, lastContactedAt: now },
-        });
-        assigned += upd.count;
-      }
-    }
-    await recordAudit({
-      businessId: null,
-      actorUserId,
-      action: "lead_smart_assign",
-      entityType: "contact",
-      metadata: {
-        mode,
-        scope: input.scope,
-        assigned,
-        distribution,
-        noBusinessHistory: true,
-      },
-    });
-    scheduleFollowupRefresh(actorUserId);
-    return {
-      assigned,
-      failed: Math.max(0, targetIds.length - assigned),
-      matched,
-      requested,
-      mode,
-      scope: input.scope,
-      distribution,
-      assignmentId: null,
-      sequence: null,
-    };
-  }
+  const crmScope = await buildCrmScope(actorUserId, context);
 
   const result = await prisma.$transaction(
     async (tx) => {
@@ -463,6 +413,8 @@ export async function smartBulkAssignLeads(
             search: input.search || null,
             status: input.status || null,
             limit: input.limit ?? null,
+            filterAssignedTo: input.filterAssignedTo || null,
+            leadAge: input.leadAge || null,
           },
           notes: input.notes?.trim() || null,
           status: "completed",
@@ -473,6 +425,7 @@ export async function smartBulkAssignLeads(
       const now = new Date();
 
       for (const a of assignees) {
+        await requireActiveBusinessAssignee(businessId, a.id, tx);
         const ids = buckets.get(a.id) || [];
         if (!ids.length) continue;
 
@@ -488,18 +441,31 @@ export async function smartBulkAssignLeads(
 
         for (let i = 0; i < ids.length; i += BULK_LEAD_CHUNK) {
           const chunk = ids.slice(i, i + BULK_LEAD_CHUNK);
-          const upd = await tx.contact.updateMany({
-            where: andTenant(crmScope.where, {
-              id: { in: chunk },
-              type: "lead",
-              deletedAt: null,
-            }) as never,
-            data: {
-              assignedTo: a.id,
-              lastContactedAt: now,
-            },
-          });
-          assigned += upd.count;
+          const byOwner = new Map<string | null, string[]>();
+          for (const id of chunk) {
+            const owner = targetOwners.get(id) ?? null;
+            const list = byOwner.get(owner) || [];
+            list.push(id);
+            byOwner.set(owner, list);
+          }
+          for (const [expectedOwner, ownerIds] of byOwner) {
+            const upd = await tx.contact.updateMany({
+              where: andTenant(crmScope.where, {
+                id: { in: ownerIds },
+                type: "lead",
+                deletedAt: null,
+                assignedTo: expectedOwner,
+              }) as never,
+              data: {
+                assignedTo: a.id,
+                lastContactedAt: now,
+              },
+            });
+            if (upd.count !== ownerIds.length) {
+              throw new Error("Assignment conflict: leads changed; retry the operation");
+            }
+            assigned += upd.count;
+          }
 
           await tx.leadAssignmentItem.createMany({
             data: chunk.map((contactId) => ({
@@ -519,7 +485,7 @@ export async function smartBulkAssignLeads(
         failed: Math.max(0, targetIds.length - assigned),
       };
     },
-    { maxWait: 15_000, timeout: 120_000 }
+    { maxWait: 15_000, timeout: 120_000, isolationLevel: "Serializable" }
   );
 
   await recordAudit({
@@ -560,10 +526,11 @@ export async function listAssignmentHistory(
   actorUserId: string,
   opts?: { page?: number; pageSize?: number }
 ) {
-  if (!(await canViewAssignmentHistory(actorUserId))) {
+  const context = await resolveLeadWriteContext(actorUserId);
+  if (!(await canViewAssignmentHistory(actorUserId, context))) {
     throw new Error("Only Business Admin / Admin can view assignment history");
   }
-  const businessId = await getUserBusinessId(actorUserId);
+  const { businessId } = context;
   if (!businessId) return { total: 0, page: 1, pageSize: 25, items: [] };
 
   const page = opts?.page && opts.page > 0 ? opts.page : 1;
@@ -611,10 +578,11 @@ export async function listAssignmentHistory(
 }
 
 export async function getAssignmentDetail(actorUserId: string, batchId: string) {
-  if (!(await canViewAssignmentHistory(actorUserId))) {
+  const context = await resolveLeadWriteContext(actorUserId);
+  if (!(await canViewAssignmentHistory(actorUserId, context))) {
     throw new Error("Only Business Admin / Admin can view assignment history");
   }
-  const businessId = await getUserBusinessId(actorUserId);
+  const { businessId } = context;
   if (!businessId) throw new Error("Workspace not found");
 
   const batch = await prisma.leadAssignmentBatch.findFirst({
@@ -662,10 +630,11 @@ export async function moveAssignmentLeads(
     notes?: string;
   }
 ): Promise<SmartAssignResult> {
-  if (!(await canViewAssignmentHistory(actorUserId))) {
+  const context = await resolveLeadWriteContext(actorUserId);
+  if (!(await canViewAssignmentHistory(actorUserId, context))) {
     throw new Error("Only Business Admin / Admin can edit assignments");
   }
-  const businessId = await getUserBusinessId(actorUserId);
+  const { businessId } = context;
   if (!businessId) throw new Error("Workspace not found");
 
   const fromUserId = String(input.fromUserId || "").trim();
@@ -675,7 +644,7 @@ export async function moveAssignmentLeads(
   if (fromUserId === toUserId) throw new Error("Source and destination must differ");
   if (!Number.isFinite(count) || count < 1) throw new Error("Count must be at least 1");
 
-  const members = await listAssignableMembers(actorUserId);
+  const members = await listAssignableMembers(actorUserId, context);
   const toMember = members.find((m) => m.id === toUserId);
   if (!toMember) throw new Error("Destination user is not an active workspace member");
 
@@ -700,10 +669,11 @@ export async function moveAssignmentLeads(
     select: { name: true, email: true },
   });
   const fromMember = members.find((m) => m.id === fromUserId);
-  const crmScope = await buildCrmScope(actorUserId);
+  const crmScope = await buildCrmScope(actorUserId, context);
 
   const result = await prisma.$transaction(
     async (tx) => {
+      await requireActiveBusinessAssignee(businessId, toUserId, tx);
       const sequence = await (async () => {
         const last = await tx.leadAssignmentBatch.findFirst({
           where: { businessId },
@@ -765,13 +735,15 @@ export async function moveAssignmentLeads(
             id: { in: chunk },
             type: "lead",
             deletedAt: null,
+            assignedTo: fromUserId,
           }) as never,
           data: { assignedTo: toUserId, lastContactedAt: now },
         });
+        if (upd.count !== chunk.length) throw new Error("Stale assignment history: current owner no longer matches");
         assigned += upd.count;
 
         await tx.leadAssignmentItem.updateMany({
-          where: { batchId: batch.id, contactId: { in: chunk } },
+          where: { batchId: batch.id, userId: fromUserId, contactId: { in: chunk } },
           data: { userId: toUserId },
         });
 
@@ -823,7 +795,7 @@ export async function moveAssignmentLeads(
         distribution,
       };
     },
-    { maxWait: 15_000, timeout: 60_000 }
+    { maxWait: 15_000, timeout: 60_000, isolationLevel: "Serializable" }
   );
 
   await recordAudit({

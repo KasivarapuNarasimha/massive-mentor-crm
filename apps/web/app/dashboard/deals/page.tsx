@@ -4,6 +4,7 @@ import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
+import { useTelephony } from "@/components/dialer/TelephonyContext";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
 import { parseAmount } from "@/lib/currency";
@@ -39,7 +40,7 @@ interface Deal {
   probability?: number;
   notes?: string;
   contactId?: string;
-  contact?: { id: string; name: string; type: string; status?: string };
+  contact?: { id: string; name: string; type: string; status?: string; phone?: string };
   leadStatus?: string | null;
   leadStatusLabel?: string | null;
   customFields?: Record<string, unknown> | null;
@@ -72,6 +73,7 @@ function dedupeDeals(list: Deal[]): Deal[] {
 }
 
 export default function DealsPage() {
+  const { openDialer } = useTelephony();
   const { token } = useAuth();
   const { money } = useBusinessCurrency();
   const dataVersion = useDataVersion();
@@ -747,7 +749,21 @@ export default function DealsPage() {
                   {filteredDeals.map((deal) => (
                     <tr key={deal.id}>
                       <td className="font-medium text-foreground">{deal.title || "Untitled"}</td>
-                      <td className="text-muted-foreground">{deal.contact?.name || "-"}</td>
+                      <td className="text-muted-foreground">
+                        <div className="flex items-center gap-1.5">
+                          <span>{deal.contact?.name || "-"}</span>
+                          {deal.contact?.phone && (
+                            <button
+                              type="button"
+                              onClick={() => openDialer(deal.contact!.phone!, { id: deal.contact!.id, name: deal.contact!.name, phone: deal.contact!.phone, dealId: deal.id })}
+                              className="p-1 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/20 border border-emerald-500/30 text-[10px]"
+                              title={`Call ${deal.contact.phone}`}
+                            >
+                              📞
+                            </button>
+                          )}
+                        </div>
+                      </td>
                       <td>
                         <span className="mm-badge">{stageLabel(deal.stage)}</span>
                       </td>

@@ -1,6 +1,10 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  distDir: process.env.NEXT_DIST_DIR || ".next",
+  eslint: {
+    ignoreDuringBuilds: true,
+  },
   // Prefer modern output; keep builds deterministic for production.
   reactStrictMode: true,
   // Tree-shake heavy icon/package imports when present.

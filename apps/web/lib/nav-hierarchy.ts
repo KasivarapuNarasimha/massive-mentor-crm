@@ -49,6 +49,7 @@ export const NAV_HIERARCHY: NavMainModuleDef[] = [
           { id: "crm-leads", label: "Leads", href: "/dashboard/leads" },
           { id: "crm-assignments", label: "Assignments", href: "/dashboard/assignments" },
           { id: "crm-deals", label: "Deals", href: "/dashboard/deals" },
+          { id: "crm-quotations", label: "Quotations", href: "/dashboard/quotations" },
           { id: "crm-clients", label: "Clients", href: "/dashboard/clients" },
           { id: "crm-field-sales", label: "Field Sales", href: "/dashboard/field-sales" },
         ],
@@ -69,7 +70,9 @@ export const NAV_HIERARCHY: NavMainModuleDef[] = [
         label: "Communication",
         features: [
           { id: "crm-whatsapp", label: "WhatsApp", href: "/dashboard/whatsapp" },
+          { id: "crm-team-chat", label: "Team Chat", href: "/dashboard/team-chat" },
           { id: "crm-media", label: "Media Library", href: "/dashboard/media" },
+          { id: "crm-dialer", label: "Dialer", href: "/dashboard/dialer" },
         ],
       },
       {
@@ -92,6 +95,7 @@ export const NAV_HIERARCHY: NavMainModuleDef[] = [
         label: "Insights",
         features: [
           { id: "crm-reports", label: "Reports", href: "/dashboard/reports" },
+          { id: "crm-revenue", label: "Revenue", href: "/dashboard/revenue" },
           { id: "crm-swot", label: "SWOT", href: "/dashboard/swot" },
           { id: "crm-roadmap", label: "Growth Roadmap", href: "/dashboard/roadmap" },
           { id: "crm-health", label: "Health Score", href: "/dashboard/health" },

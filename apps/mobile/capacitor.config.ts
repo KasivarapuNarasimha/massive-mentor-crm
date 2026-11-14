@@ -39,6 +39,10 @@ const config: CapacitorConfig = {
       style: "DARK",
       backgroundColor: "#ffffff",
     },
+    // Foreground presentation; background/killed still handled by FCM + OS tray
+    PushNotifications: {
+      presentationOptions: ["badge", "sound", "alert"],
+    },
   },
 };
 

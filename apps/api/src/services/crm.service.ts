@@ -1,4 +1,6 @@
 import { prisma } from "../lib/prisma.js";
+import { requireActiveBusinessAssignee } from "./lead-assignment-safety.service.js";
+import { getStrictRequestContext } from "./strict-request-context.service.js";
 import { z } from "zod";
 import { getAIService } from "./ai.service.js";
 import { sanitizePromptInput } from "../utils/sanitize.js";
@@ -61,6 +63,8 @@ import {
   buildTenantScope,
   buildOwnedTenantScope,
   resolveActorRole,
+  resolveLeadWriteContext,
+  type LeadWriteContext,
 } from "./tenant-scope.service.js";
 import { paginated, skipTake, type PaginatedResult } from "./pagination.js";
 import { recordAudit } from "./audit.service.js";
@@ -110,7 +114,7 @@ function coerceToIsoDateTime(value: unknown): string | null | undefined {
   }
 
   // dd-mm-yyyy or dd/mm/yyyy or dd.mm.yyyy
-  const dmy = raw.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})$/);
+  const dmy = raw.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/);
   if (dmy) {
     const day = parseInt(dmy[1], 10);
     const month = parseInt(dmy[2], 10);
@@ -193,7 +197,11 @@ export const taskSchema = z.object({
 });
 
 export const meetingSchema = z.object({
-  contactId: z.string().optional().nullable(),
+  contactId: z
+    .string({ required_error: "Please select a CRM Lead before scheduling this appointment." })
+    .trim()
+    .min(1, "Please select a CRM Lead before scheduling this appointment."),
+  userId: z.string().optional().nullable(),
   dealId: z.string().optional().nullable(),
   title: z.string().min(1, "Title is required"),
   scheduledAt: flexibleDateTimeRequired,
@@ -241,6 +249,13 @@ export type ContactListFilters = {
    * Use "unassigned" / "__unassigned__" for leads with no assignee.
    */
   assignedTo?: string;
+  /**
+   * New vs Old leads (import-batch based).
+   * - new = importBatchId is the latest ImportBatch for the actor's business
+   * - old = importBatchId is null OR any previous batch
+   * - all / omitted = no age filter
+   */
+  leadAge?: "all" | "new" | "old";
   limit?: number;
   page?: number;
   pageSize?: number;
@@ -269,10 +284,12 @@ const CONTACT_SORTABLE = new Set([
  */
 export async function buildContactListWhere(
   userId: string,
-  filters?: ContactListFilters
+  filters?: ContactListFilters,
+  writeContext?: LeadWriteContext
 ): Promise<Record<string, unknown>> {
   // Reclaim imports stranded on soft-deleted workspaces (same user)
-  try {
+  if (!writeContext && getStrictRequestContext(userId)) writeContext = await resolveLeadWriteContext(userId);
+  if (!writeContext) try {
     const { getUserBusinessId, reclaimContactsFromDeletedBusinesses } = await import(
       "./field-engine.service.js"
     );
@@ -284,37 +301,128 @@ export async function buildContactListWhere(
     console.warn("[crm] reclaim contacts skipped:", e instanceof Error ? e.message : e);
   }
 
-  const scope = await buildCrmScope(userId);
-  const extra: Record<string, unknown> = {};
+  const scope = await buildCrmScope(userId, writeContext);
 
-  if (filters?.type) extra.type = filters.type;
-  if (filters?.status) extra.status = filters.status;
+  /**
+   * Strict composition order (never OR visibility with age filters):
+   * 1) existing tenant + RBAC/assignment scope (scope.where)
+   * 2) list filters (type/status/search/assignee/trash)
+   * 3) leadAge new/old ImportBatch restriction ONLY as an additional AND
+   */
+  const clauses: Record<string, unknown>[] = [scope.where];
+
+  if (filters?.type) clauses.push({ type: filters.type });
+  if (filters?.status) clauses.push({ status: filters.status });
   if (filters?.assignedTo !== undefined && filters.assignedTo !== null) {
     const a = String(filters.assignedTo).trim();
     if (a === "unassigned" || a === "__unassigned__" || a === "null") {
-      extra.assignedTo = null;
+      clauses.push({ assignedTo: null });
     } else if (a) {
-      extra.assignedTo = a;
+      clauses.push({ assignedTo: a });
     }
   }
   if (filters?.search) {
     const term = filters.search;
-    extra.OR = [
-      { name: { contains: term, mode: "insensitive" } },
-      { email: { contains: term, mode: "insensitive" } },
-      { company: { contains: term, mode: "insensitive" } },
-      { phone: { contains: term, mode: "insensitive" } },
-    ];
+    clauses.push({
+      OR: [
+        { name: { contains: term, mode: "insensitive" } },
+        { email: { contains: term, mode: "insensitive" } },
+        { company: { contains: term, mode: "insensitive" } },
+        { phone: { contains: term, mode: "insensitive" } },
+      ],
+    });
   }
 
   // Soft-delete isolation: active lists never return trash unless requested
   if (filters?.trashOnly) {
-    extra.deletedAt = { not: null };
+    clauses.push({ deletedAt: { not: null } });
   } else if (!filters?.includeDeleted) {
-    extra.deletedAt = null;
+    clauses.push({ deletedAt: null });
   }
 
-  return andTenant(scope.where, extra);
+  // New / Old — additive only; never replaces or widens scope.where
+  const leadAge = filters?.leadAge;
+  if (leadAge === "new" || leadAge === "old") {
+    const businessId = scope.businessId;
+    let latestId: string | null = null;
+    if (businessId) {
+      const latest = await prisma.importBatch.findFirst({
+        where: { businessId },
+        orderBy: { createdAt: "desc" },
+        select: { id: true },
+      });
+      latestId = latest?.id ?? null;
+    }
+    if (leadAge === "new") {
+      if (!latestId) {
+        // No imports yet → empty set (still under visibility scope)
+        clauses.push({ id: "__no_import_batch__" });
+      } else {
+        clauses.push({ importBatchId: latestId });
+      }
+    } else if (latestId) {
+      // old: null (legacy/manual) OR any prior batch — AND with visibility
+      clauses.push({
+        OR: [{ importBatchId: null }, { importBatchId: { not: latestId } }],
+      });
+    }
+    // leadAge=old with no batches: all visible leads are old → no extra clause
+  }
+
+  if (clauses.length === 1) return clauses[0]!;
+  return { AND: clauses };
+}
+
+/** Latest import batch id for a business (for New/Old counts). */
+export async function getLatestImportBatchId(
+  businessId: string | null | undefined
+): Promise<string | null> {
+  if (!businessId) return null;
+  const latest = await prisma.importBatch.findFirst({
+    where: { businessId },
+    orderBy: { createdAt: "desc" },
+    select: { id: true },
+  });
+  return latest?.id ?? null;
+}
+
+/**
+ * All / New / Old counts under the SAME tenant+RBAC scope as the leads list.
+ * Age tabs ignore assignee/status/search so counts stay stable, but never
+ * broaden beyond existing visibility (scope is always applied first).
+ */
+export async function countLeadsByImportAge(userId: string): Promise<{
+  all: number;
+  new: number;
+  old: number;
+}> {
+  // Visibility-only base (type=lead, active) — includes buildCrmScope
+  const visibilityBase = await buildContactListWhere(userId, { type: "lead" });
+  const scope = await buildCrmScope(userId);
+  const latestId = await getLatestImportBatchId(scope.businessId);
+
+  const [all, newest, old] = await Promise.all([
+    prisma.contact.count({ where: visibilityBase as never }),
+    latestId
+      ? prisma.contact.count({
+          where: { AND: [visibilityBase, { importBatchId: latestId }] } as never,
+        })
+      : Promise.resolve(0),
+    latestId
+      ? prisma.contact.count({
+          where: {
+            AND: [
+              visibilityBase,
+              {
+                OR: [{ importBatchId: null }, { importBatchId: { not: latestId } }],
+              },
+            ],
+          } as never,
+        })
+      : prisma.contact.count({ where: visibilityBase as never }),
+  ]);
+
+  return { all, new: newest, old };
 }
 
 /** Exact count used by Dashboard KPI cards — same query as Leads list total. */
@@ -329,7 +437,11 @@ export async function countContacts(
 export async function getContacts(
   userId: string,
   filters?: ContactListFilters
-): Promise<PaginatedResult<Record<string, unknown>>> {
+): Promise<
+  PaginatedResult<Record<string, unknown>> & {
+    ageCounts?: { all: number; new: number; old: number };
+  }
+> {
   const where = (await buildContactListWhere(userId, filters)) as never;
   const page = filters?.page && filters.page > 0 ? filters.page : 1;
   // Legacy: large limit without page still supported for import UIs
@@ -343,7 +455,8 @@ export async function getContacts(
   const sortDir = filters?.sortDir === "asc" ? "asc" : "desc";
   const { skip, take } = skipTake(page, pageSize);
 
-  const [total, items] = await Promise.all([
+  const wantAgeCounts = filters?.type === "lead";
+  const [total, items, ageCounts] = await Promise.all([
     prisma.contact.count({ where }),
     prisma.contact.findMany({
       where,
@@ -354,9 +467,13 @@ export async function getContacts(
         deals: { take: 3, orderBy: { createdAt: "desc" } },
       },
     }),
+    wantAgeCounts ? countLeadsByImportAge(userId) : Promise.resolve(undefined),
   ]);
 
-  return paginated(items as Record<string, unknown>[], total, page, pageSize);
+  return {
+    ...paginated(items as Record<string, unknown>[], total, page, pageSize),
+    ...(ageCounts ? { ageCounts } : {}),
+  };
 }
 
 export async function getContactById(userId: string, id: string) {
@@ -373,7 +490,9 @@ export async function getContactById(userId: string, id: string) {
 
 export async function createContact(userId: string, input: ContactInput | Record<string, unknown>) {
   const parsed = contactSchema.parse(input);
-  const businessId = await getUserBusinessId(userId);
+  const context = await resolveLeadWriteContext(userId);
+  const { businessId } = context;
+  const assignedTo = parsed.assignedTo?.trim() || null;
   const fieldDefs = await getContactFieldDefs(businessId);
 
   // FieldEngine: map template fields + customFields (config-driven)
@@ -387,7 +506,9 @@ export async function createContact(userId: string, input: ContactInput | Record
   const name = (applied.core.name || parsed.name || "").trim();
   if (!name) throw new Error("Name is required");
 
-  return prisma.contact.create({
+  return prisma.$transaction(async (tx) => {
+    if (assignedTo) await requireActiveBusinessAssignee(businessId, assignedTo, tx);
+    return tx.contact.create({
     data: {
       userId,
       businessId: businessId ?? null,
@@ -405,7 +526,7 @@ export async function createContact(userId: string, input: ContactInput | Record
           : parsed.notes || parsed.description || null,
       aiScore: parsed.aiScore ?? null,
       priority: parsed.priority ?? null,
-      assignedTo: parsed.assignedTo ?? null,
+      assignedTo,
       nextFollowUp: parsed.nextFollowUp ? new Date(parsed.nextFollowUp) : null,
       whatsapp: parsed.whatsapp ?? null,
       website: parsed.website || null,
@@ -413,7 +534,8 @@ export async function createContact(userId: string, input: ContactInput | Record
       tags: parsed.tags ?? [],
       customFields: applied.customFields as object,
     },
-  }).then(async (contact) => {
+    });
+  }, { isolationLevel: "Serializable" }).then(async (contact) => {
     const kind = contact.type === "client" ? "Client" : "Lead";
     await notifyCrmCreated(userId, {
       entityType: "contact",
@@ -464,7 +586,9 @@ export async function updateContact(
   id: string,
   input: Partial<ContactInput> | Record<string, unknown>
 ) {
-  const { where: tenant } = await buildTenantScope(userId);
+  const context = await resolveLeadWriteContext(userId);
+  const { businessId } = context;
+  const { where: tenant } = await buildCrmScope(userId, context);
   const existing = await prisma.contact.findFirst({
     where: andTenant(tenant, { id, deletedAt: null }) as never,
   });
@@ -473,7 +597,7 @@ export async function updateContact(
   }
 
   const parsed = contactSchema.partial().parse(input);
-  const businessId = existing.businessId || (await getUserBusinessId(userId));
+  const assignedTo = parsed.assignedTo?.trim() || null;
   const fieldDefs = await getContactFieldDefs(businessId);
 
   const applied = applyContactFieldDefs(fieldDefs, { ...input, ...parsed } as Record<string, unknown>, {
@@ -491,12 +615,13 @@ export async function updateContact(
   const statusChanged =
     nextStatus.trim().toLowerCase() !== String(existing.status || "").trim().toLowerCase();
 
-  // Ensure contact has a workspace businessId before deal sync
-  const resolvedBusinessId =
-    existing.businessId || (await getUserBusinessId(userId)) || null;
-
-  const contact = await prisma.contact.update({
-    where: { id },
+  const contact = await prisma.$transaction(async (tx) => {
+    if (parsed.assignedTo !== undefined && assignedTo) {
+      await requireActiveBusinessAssignee(businessId, assignedTo, tx);
+    }
+    return tx.contact.update({
+    where: { id, AND: [tenant, { businessId, deletedAt: null },
+      ...(parsed.assignedTo !== undefined ? [{ assignedTo: existing.assignedTo }] : [])] } as never,
     data: {
       type: parsed.type ?? existing.type,
       status: nextStatus,
@@ -547,7 +672,7 @@ export async function updateContact(
         parsed.notes || parsed.status || applied.core.status ? new Date() : existing.lastContactedAt,
       aiScore: parsed.aiScore !== undefined ? parsed.aiScore : existing.aiScore,
       priority: parsed.priority !== undefined ? parsed.priority : existing.priority,
-      assignedTo: parsed.assignedTo !== undefined ? parsed.assignedTo : existing.assignedTo,
+      ...(parsed.assignedTo !== undefined ? { assignedTo } : {}),
       nextFollowUp:
         parsed.nextFollowUp !== undefined
           ? parsed.nextFollowUp
@@ -559,12 +684,10 @@ export async function updateContact(
       industry: parsed.industry !== undefined ? parsed.industry : existing.industry,
       tags: parsed.tags !== undefined ? parsed.tags ?? [] : existing.tags,
       customFields: mergedCustom as object,
-      // Never leave lead without businessId when workspace exists
-      ...(resolvedBusinessId && !existing.businessId
-        ? { businessId: resolvedBusinessId }
-        : {}),
+
     },
-  });
+    });
+  }, { isolationLevel: "Serializable" });
 
   // Assignment notifications (store userId, not free-text name)
   const prevAssignee = existing.assignedTo || null;
@@ -600,7 +723,7 @@ export async function updateContact(
           status: contact.status,
           value: contact.value == null ? null : toMoneyNumber(contact.value),
           company: contact.company,
-          businessId: contact.businessId || resolvedBusinessId,
+          businessId: contact.businessId || businessId,
           userId: contact.userId,
         },
         existing.status
@@ -707,7 +830,7 @@ export async function updateContact(
 
     await logActivity({
       userId,
-      businessId: finalContact.businessId || resolvedBusinessId || null,
+      businessId: finalContact.businessId || businessId || null,
       entityType: "contact",
       entityId: finalContact.id,
       action: assigneeChanged && !statusChanged && changes.length === 1 ? "assigned" : "updated",
@@ -723,7 +846,7 @@ export async function updateContact(
       }),
     }).catch(() => undefined);
     await recordAudit({
-      businessId: finalContact.businessId || resolvedBusinessId || null,
+      businessId: finalContact.businessId || businessId || null,
       actorUserId: userId,
       action: "lead_update",
       entityType: "contact",
@@ -779,23 +902,19 @@ const BULK_EDIT_ROLES = new Set([
   "sales_executive", // edit allowed; delete restricted
 ]);
 
-export async function canBulkEditLeads(userId: string): Promise<boolean> {
-  const role = await resolveActorRole(userId);
+export async function canBulkEditLeads(userId: string, context?: LeadWriteContext): Promise<boolean> {
+  const { role } = context || await resolveLeadWriteContext(userId);
   return BULK_EDIT_ROLES.has(role) || role.includes("admin") || role.includes("manager");
 }
 
-export async function canBulkDeleteLeads(userId: string): Promise<boolean> {
-  const role = await resolveActorRole(userId);
+export async function canBulkDeleteLeads(userId: string, context?: LeadWriteContext): Promise<boolean> {
+  const { role, permissions } = context || await resolveLeadWriteContext(userId);
   if (BULK_DELETE_ROLES.has(role)) return true;
   // Sales manager: edit only (no bulk delete)
   if (role === "sales_manager" || role === "manager") return false;
   // Sales executive: only if membership permissions include bulk_delete
   if (role === "sales_executive") {
-    const mem = await prisma.businessMember.findFirst({
-      where: { userId },
-      select: { permissions: true },
-    });
-    const perms = mem?.permissions as Record<string, unknown> | null;
+    const perms = permissions as Record<string, unknown> | null;
     if (perms && (perms.bulk_delete === true || perms.bulkDelete === true)) return true;
     if (Array.isArray(perms) && (perms as string[]).includes("bulk_delete")) return true;
   }
@@ -821,14 +940,16 @@ export async function bulkEditLeads(
   ids: string[],
   patch: BulkLeadEditPatch
 ): Promise<{ updated: number; failed: number; ids: string[]; pipelineSyncCount: number }> {
-  if (!(await canBulkEditLeads(userId))) {
+  const context = await resolveLeadWriteContext(userId);
+  const { businessId } = context;
+  if (!(await canBulkEditLeads(userId, context))) {
     throw new Error("You do not have permission to bulk-edit leads");
   }
   const unique = [...new Set(ids.filter(Boolean))];
   if (!unique.length) throw new Error("Select at least one lead");
   if (unique.length > 500) throw new Error("Maximum 500 leads per bulk edit");
 
-  const scope = await buildCrmScope(userId);
+  const scope = await buildCrmScope(userId, context);
   const contacts = await prisma.contact.findMany({
     where: andTenant(scope.where, {
       id: { in: unique },
@@ -839,11 +960,12 @@ export async function bulkEditLeads(
 
   const data: Record<string, unknown> = {};
   if (patch.status !== undefined && String(patch.status).trim()) data.status = String(patch.status).trim();
-  if (patch.assignedTo !== undefined) data.assignedTo = patch.assignedTo ? String(patch.assignedTo).trim() : null;
+  if (patch.assignedTo !== undefined) data.assignedTo = patch.assignedTo ? String(patch.assignedTo).trim() || null : null;
   if (patch.source !== undefined) data.source = patch.source ? String(patch.source).trim() : null;
   if (patch.priority !== undefined) data.priority = patch.priority ? String(patch.priority).trim() : null;
   if (patch.company !== undefined) data.company = patch.company ? String(patch.company).trim() : null;
   if (patch.tags !== undefined) data.tags = Array.isArray(patch.tags) ? patch.tags : [];
+  if (data.assignedTo) await requireActiveBusinessAssignee(businessId, String(data.assignedTo));
   if (Object.keys(data).length === 0 && !patch.customFields) {
     throw new Error("No fields to update");
   }
@@ -864,14 +986,18 @@ export async function bulkEditLeads(
         String(data.status).trim().toLowerCase() !==
           String(c.status || "").trim().toLowerCase();
 
-      const contact = await prisma.contact.update({
-        where: { id: c.id },
+      const contact = await prisma.$transaction(async (tx) => {
+        if (data.assignedTo) await requireActiveBusinessAssignee(businessId, String(data.assignedTo), tx);
+        return tx.contact.update({
+        where: { id: c.id, AND: [scope.where, { businessId, type: "lead", deletedAt: null },
+          ...(patch.assignedTo !== undefined ? [{ assignedTo: c.assignedTo }] : [])] } as never,
         data: {
           ...data,
           ...(nextCustom !== undefined ? { customFields: nextCustom as object } : {}),
           lastContactedAt: new Date(),
         } as never,
-      });
+        });
+      }, { isolationLevel: "Serializable" });
       await logActivity({
         userId,
         entityType: "contact",
@@ -915,7 +1041,7 @@ export async function bulkEditLeads(
     }
   }
 
-  const businessId = await getUserBusinessId(userId);
+
   await recordAudit({
     businessId,
     actorUserId: userId,
@@ -960,7 +1086,9 @@ export async function bulkSoftDeleteLeads(
   ids: string[],
   opts?: { permanent?: boolean }
 ): Promise<{ deleted: number; failed: number; ids: string[]; permanent: boolean; scope: "ids" }> {
-  if (!(await canBulkDeleteLeads(userId))) {
+  const context = await resolveLeadWriteContext(userId);
+  const { businessId } = context;
+  if (!(await canBulkDeleteLeads(userId, context))) {
     throw new Error(
       "You do not have permission to bulk-delete leads. Contact a Business Admin or CEO."
     );
@@ -973,13 +1101,13 @@ export async function bulkSoftDeleteLeads(
 
   const permanent = !!opts?.permanent;
   if (permanent) {
-    const role = await resolveActorRole(userId);
+    const { role } = context;
     if (!BULK_DELETE_ROLES.has(role)) {
       throw new Error("Only Business Admin / CEO can permanently delete leads");
     }
   }
 
-  const scope = await buildCrmScope(userId);
+  const scope = await buildCrmScope(userId, context);
   let deleted = 0;
   const okIds: string[] = [];
 
@@ -997,7 +1125,7 @@ export async function bulkSoftDeleteLeads(
     if (permanent) {
       for (const c of contacts) {
         try {
-          await prisma.contact.delete({ where: { id: c.id } });
+          await prisma.contact.delete({ where: { id: c.id, AND: [scope.where, { businessId, type: "lead" }] } as never });
           deleted++;
           okIds.push(c.id);
         } catch {
@@ -1022,7 +1150,7 @@ export async function bulkSoftDeleteLeads(
     }
   }
 
-  const businessId = await getUserBusinessId(userId);
+
   await recordAudit({
     businessId,
     actorUserId: userId,
@@ -1065,7 +1193,9 @@ export async function bulkSoftDeleteLeadsByFilter(
   scope: "all_filtered";
   matched: number;
 }> {
-  if (!(await canBulkDeleteLeads(userId))) {
+  const context = await resolveLeadWriteContext(userId);
+  const { businessId } = context;
+  if (!(await canBulkDeleteLeads(userId, context))) {
     throw new Error(
       "You do not have permission to bulk-delete leads. Contact a Business Admin or CEO."
     );
@@ -1073,7 +1203,7 @@ export async function bulkSoftDeleteLeadsByFilter(
 
   const permanent = !!opts?.permanent;
   if (permanent) {
-    const role = await resolveActorRole(userId);
+    const { role } = context;
     if (!BULK_DELETE_ROLES.has(role)) {
       throw new Error("Only Business Admin / CEO can permanently delete leads");
     }
@@ -1085,7 +1215,7 @@ export async function bulkSoftDeleteLeadsByFilter(
     status: filters.status?.trim() || undefined,
     trashOnly: false,
     includeDeleted: false,
-  });
+  }, context);
 
   const matched = await prisma.contact.count({ where: where as never });
   if (matched === 0) {
@@ -1123,7 +1253,7 @@ export async function bulkSoftDeleteLeadsByFilter(
       let batchDeleted = 0;
       for (const id of batchIds) {
         try {
-          await prisma.contact.delete({ where: { id } });
+          await prisma.contact.delete({ where: { id, AND: [where, { businessId }] } as never });
           deleted++;
           batchDeleted++;
         } catch {
@@ -1149,7 +1279,7 @@ export async function bulkSoftDeleteLeadsByFilter(
     if (deleted >= matched) break;
   }
 
-  const businessId = await getUserBusinessId(userId);
+
   await recordAudit({
     businessId,
     actorUserId: userId,
@@ -1213,7 +1343,9 @@ export async function bulkAssignLeads(
   assigneeName: string | null;
   ids: string[];
 }> {
-  if (!(await canBulkEditLeads(userId))) {
+  const context = await resolveLeadWriteContext(userId);
+  const { businessId } = context;
+  if (!(await canBulkEditLeads(userId, context))) {
     throw new Error("You do not have permission to bulk-assign leads");
   }
 
@@ -1225,30 +1357,8 @@ export async function bulkAssignLeads(
       ? input.scope
       : "ids";
 
-  // Resolve assignee in same business (or platform user for super_admin edge cases)
-  const businessId = await getUserBusinessId(userId);
-  let assigneeName: string | null = null;
-  if (businessId) {
-    const member = await prisma.businessMember.findFirst({
-      where: { businessId, userId: assignedTo },
-      include: { user: { select: { id: true, name: true, email: true, isDisabled: true } } },
-    });
-    if (!member?.user) {
-      throw new Error("Assignee is not an active member of this workspace");
-    }
-    if (member.user.isDisabled) {
-      throw new Error("Cannot assign leads to a disabled user");
-    }
-    assigneeName = member.user.name?.trim() || member.user.email;
-  } else {
-    const user = await prisma.user.findUnique({
-      where: { id: assignedTo },
-      select: { id: true, name: true, email: true, isDisabled: true },
-    });
-    if (!user) throw new Error("Assignee user not found");
-    if (user.isDisabled) throw new Error("Cannot assign leads to a disabled user");
-    assigneeName = user.name?.trim() || user.email;
-  }
+  const assignee = await requireActiveBusinessAssignee(businessId, assignedTo);
+  const assigneeName = assignee.name?.trim() || assignee.email;
 
   const filters = {
     search: input.search?.trim() || undefined,
@@ -1265,7 +1375,7 @@ export async function bulkAssignLeads(
     if (unique.length > BULK_LEAD_MAX_ROWS) {
       throw new Error(`Maximum ${BULK_LEAD_MAX_ROWS.toLocaleString()} leads per bulk assign`);
     }
-    const crmScope = await buildCrmScope(userId);
+    const crmScope = await buildCrmScope(userId, context);
     // Validate tenant ownership in batches; only assign scoped leads
     const valid: string[] = [];
     for (let i = 0; i < unique.length; i += BULK_LEAD_CHUNK) {
@@ -1290,7 +1400,7 @@ export async function bulkAssignLeads(
       status: filters.status,
       trashOnly: false,
       includeDeleted: false,
-    });
+    }, context);
     matched = await prisma.contact.count({ where: where as never });
     if (matched === 0) {
       throw new Error("No leads match the current filters");
@@ -1365,12 +1475,14 @@ export async function bulkAssignLeads(
   }
 
   // Apply assignment in batches of 1,000 — re-apply tenant scope for defense-in-depth
-  const crmScopeForUpdate = await buildCrmScope(userId);
+  const crmScopeForUpdate = await buildCrmScope(userId, context);
   let assigned = 0;
   const sampleIds: string[] = [];
+  await prisma.$transaction(async (tx) => {
+    await requireActiveBusinessAssignee(businessId, assignedTo, tx);
   for (let i = 0; i < targetIds.length; i += BULK_LEAD_CHUNK) {
     const chunk = targetIds.slice(i, i + BULK_LEAD_CHUNK);
-    const result = await prisma.contact.updateMany({
+    const result = await tx.contact.updateMany({
       where: andTenant(crmScopeForUpdate.where, {
         id: { in: chunk },
         type: "lead",
@@ -1381,11 +1493,14 @@ export async function bulkAssignLeads(
         lastContactedAt: new Date(),
       },
     });
+    if (result.count !== chunk.length) throw new Error("Assignment conflict: leads changed; retry the operation");
     assigned += result.count;
     if (sampleIds.length < 100) {
       sampleIds.push(...chunk.slice(0, 100 - sampleIds.length));
     }
   }
+
+  }, { maxWait: 15_000, timeout: 120_000, isolationLevel: "Serializable" });
 
   const failed = Math.max(0, targetIds.length - assigned);
 
@@ -1622,7 +1737,7 @@ export async function getDeals(userId: string, filters?: DealListFilters) {
       take,
       include: {
         contact: {
-          select: { id: true, name: true, type: true, status: true },
+          select: { id: true, name: true, type: true, status: true, phone: true },
         },
       },
     }),
@@ -2059,6 +2174,10 @@ export async function deleteTask(userId: string, id: string) {
 export type MeetingListFilters = {
   contactId?: string;
   dealId?: string;
+  userId?: string;
+  organizerId?: string;
+  from?: string;
+  to?: string;
   search?: string;
   page?: number;
   pageSize?: number;
@@ -2071,6 +2190,22 @@ export async function getMeetings(userId: string, filters?: MeetingListFilters) 
   const extra: Record<string, unknown> = {};
   if (filters?.contactId) extra.contactId = filters.contactId;
   if (filters?.dealId) extra.dealId = filters.dealId;
+  const organizer = filters?.organizerId || filters?.userId;
+  if (organizer) extra.userId = organizer;
+  if (filters?.from || filters?.to) {
+    const scheduledAt: { gte?: Date; lte?: Date } = {};
+    if (filters.from) {
+      const d = new Date(filters.from);
+      if (!Number.isNaN(d.getTime())) scheduledAt.gte = d;
+    }
+    if (filters.to) {
+      const d = new Date(filters.to);
+      if (!Number.isNaN(d.getTime())) scheduledAt.lte = d;
+    }
+    if (Object.keys(scheduledAt).length > 0) {
+      extra.scheduledAt = scheduledAt;
+    }
+  }
   if (filters?.search) {
     extra.title = { contains: filters.search, mode: "insensitive" };
   }
@@ -2091,7 +2226,8 @@ export async function getMeetings(userId: string, filters?: MeetingListFilters) 
       skip,
       take,
       include: {
-        contact: { select: { id: true, name: true, company: true, type: true } },
+        user: { select: { id: true, name: true, email: true } },
+        contact: { select: { id: true, name: true, company: true, type: true, phone: true, email: true } },
         deal: { select: { id: true, title: true } },
       },
     }),
@@ -2104,6 +2240,17 @@ export async function createMeeting(userId: string, input: MeetingInput) {
   // Align with getMeetings / buildOwnedEntityScope (same as createTask).
   const businessId = await getUserBusinessId(userId);
 
+  // Mandatory Tenant Isolation & Lead Validation: Verify contact exists and belongs to this tenant/user scope
+  const { where: tenantScope } = await buildOwnedTenantScope(userId);
+  const contact = await prisma.contact.findFirst({
+    where: andTenant(tenantScope, { id: parsed.contactId }) as never,
+    select: { id: true, name: true, businessId: true },
+  });
+
+  if (!contact) {
+    throw new Error("Invalid CRM Lead selected or lead does not belong to your organization.");
+  }
+
   const { resolveCustomFieldsWrite } = await import("./custom-fields.service.js");
   const customFieldsBag = await resolveCustomFieldsWrite(
     userId,
@@ -2115,9 +2262,9 @@ export async function createMeeting(userId: string, input: MeetingInput) {
 
   return prisma.meeting.create({
     data: {
-      userId,
+      userId: parsed.userId?.trim() || userId,
       businessId: businessId ?? null,
-      contactId: parsed.contactId || null,
+      contactId: contact.id,
       dealId: parsed.dealId || null,
       title: parsed.title,
       scheduledAt: new Date(parsed.scheduledAt),
@@ -2147,6 +2294,18 @@ export async function updateMeeting(userId: string, id: string, input: Partial<M
   if (!existing) throw new Error("Meeting not found");
 
   const parsed = meetingSchema.partial().parse(input);
+
+  // If contactId is being updated, verify target lead belongs to tenant scope
+  if (parsed.contactId) {
+    const contact = await prisma.contact.findFirst({
+      where: andTenant(tenant, { id: parsed.contactId }) as never,
+      select: { id: true },
+    });
+    if (!contact) {
+      throw new Error("Invalid CRM Lead selected or lead does not belong to your organization.");
+    }
+  }
+
   const { resolveCustomFieldsWrite } = await import("./custom-fields.service.js");
   const nextCustom =
     parsed.customFields !== undefined
@@ -2162,7 +2321,8 @@ export async function updateMeeting(userId: string, id: string, input: Partial<M
   return prisma.meeting.update({
     where: { id },
     data: {
-      contactId: parsed.contactId !== undefined ? (parsed.contactId || null) : existing.contactId,
+      userId: parsed.userId !== undefined ? (parsed.userId?.trim() || existing.userId) : existing.userId,
+      contactId: parsed.contactId !== undefined ? parsed.contactId : existing.contactId,
       dealId: parsed.dealId !== undefined ? (parsed.dealId || null) : existing.dealId,
       title: parsed.title ?? existing.title,
       scheduledAt: parsed.scheduledAt ? new Date(parsed.scheduledAt) : existing.scheduledAt,

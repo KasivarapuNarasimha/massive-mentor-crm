@@ -151,6 +151,18 @@ app.use(
       "Accept",
       "Origin",
       "X-Requested-With",
+      "x-business-id",
+      "X-Business-Id",
+      "x-mm-portal",
+      "X-MM-Portal",
+      "x-portal",
+      "X-Portal",
+      "x-request-id",
+      "X-Request-Id",
+      "Cache-Control",
+      "Pragma",
+      "Idempotency-Key",
+      "idempotency-key",
     ],
     exposedHeaders: ["Content-Disposition"],
     optionsSuccessStatus: 204,
@@ -198,6 +210,14 @@ app.post(
 // 10mb for pasted CSV text; large Excel files use multipart /import/file instead
 app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: true, limit: "10mb" }));
+
+// Inbound Lead Webhook (authenticated via tenant API key; mounted before requireBillingAccess)
+app.post("/api/leads/inbound/webhook", async (req, res) => {
+  const { inboundLeadWebhookHandler } = await import(
+    "./controllers/inbound-webhook.controller.js"
+  );
+  return inboundLeadWebhookHandler(req, res);
+});
 
 // Liveness: always 200 if the process can respond (status field may be "degraded").
 // Never hang: DB check is hard-timed-out inside buildHealthReport.
@@ -264,6 +284,8 @@ import securityRoutes from "./routes/security.routes.js";
 import mediaRoutes from "./routes/media.routes.js";
 import whatsappInboxRoutes from "./routes/whatsapp-inbox.routes.js";
 import customFieldsRoutes from "./routes/custom-fields.routes.js";
+import agentRoutes from "./routes/agent.routes.js";
+import { agentWorker } from "./services/agent-runtime/queue.js";
 import { seedIndustryTemplates } from "./services/template.service.js";
 import { startBackupScheduler, stopBackupScheduler } from "./services/backup.service.js";
 import { apiGeneralLimiter } from "./middleware/rateLimiter.js";
@@ -271,9 +293,14 @@ import { requireBillingAccess } from "./middleware/requireBillingAccess.js";
 import { ensureSubscriptionPlans } from "./services/subscription-plan.service.js";
 import { runDailyBillingJobs } from "./services/saas-billing.service.js";
 
+import { mountCommercialRoutes } from "./routes/commercial.routes.js";
+
 // General API abuse protection: verified Bearer tokens receive a user-scoped
 // bucket; unauthenticated or invalid-token traffic remains IP-scoped.
 app.use("/api", apiGeneralLimiter);
+
+// Commercial Quotation, Finance, and Customer routes (mounted before legacy billing/module resolvers)
+mountCommercialRoutes(app);
 
 // SaaS trial/subscription gate (allows /api/billing/* and auth; webhook is public)
 app.use("/api", requireBillingAccess);
@@ -285,6 +312,7 @@ app.use("/api/demo", demoRoutes);
 // Module permission gate — path → CrmModule; Super Admin catalog is DB-seeded
 import { requireModuleFromPath } from "./middleware/requireModule.js";
 import { requireAuth as requireAuthMw } from "./middleware/auth.js";
+import teamChatRoutes from "./routes/team-chat.routes.js";
 
 // Mount API routes (auth + module gate on tenant CRM surfaces)
 app.use("/api/auth", authRoutes);
@@ -303,6 +331,8 @@ app.use("/api/automations", requireAuthMw, requireModuleFromPath, automationRout
 // Public WhatsApp webhook is registered earlier; authenticated integration routes below
 app.use("/api/integrations", requireAuthMw, requireModuleFromPath, integrationRoutes);
 app.use("/api/teams", requireAuthMw, requireModuleFromPath, teamRoutes);
+// Team Chat owns an explicit, strictly validated business context on every request.
+app.use("/api/team-chat", teamChatRoutes);
 app.use("/api/reports", requireAuthMw, requireModuleFromPath, reportRoutes);
 app.use("/api/businesses", businessRoutes);
 app.use("/api/templates", templateRoutes);
@@ -323,6 +353,9 @@ app.use("/api/security", requireAuthMw, requireModuleFromPath, securityRoutes);
 // Device push tokens (Capacitor / FCM) — auth only; no extra CRM module gate
 import devicePushRoutes from "./routes/device-push.routes.js";
 app.use("/api/devices", devicePushRoutes);
+// Cloud Telephony Dialer (Smartflo & Multi-Provider)
+import telephonyRoutes from "./routes/telephony.routes.js";
+app.use("/api/telephony", telephonyRoutes);
 // Public media share links (token-gated, no session) — must mount before auth-wrapped /api/media
 import {
   publicShareFile as mediaPublicShareFile,
@@ -333,6 +366,8 @@ app.get("/api/media/public/:token", mediaPublicShareFile);
 app.post("/api/media/public/:token", mediaPublicShareFile);
 app.use("/api/media", requireAuthMw, requireModuleFromPath, mediaRoutes);
 app.use("/api/whatsapp", requireAuthMw, requireModuleFromPath, whatsappInboxRoutes);
+// Phase 2 Autonomous Agent Runtime
+app.use("/api/agents", agentRoutes);
 
 app.get("/api", (_req, res) => {
   res.json({
@@ -424,6 +459,11 @@ server = app.listen(PORT, () => {
 
   startBackupScheduler();
 
+  // Phase 2 Autonomous Agent Worker (recovery + polling)
+  agentWorker.start(2000).catch((err) => {
+    console.error("[agent-worker] start error:", err instanceof Error ? err.message : err);
+  });
+
   // Daily SaaS billing job — multi-instance safe via Postgres advisory lock
   const runBilling = async () => {
     const { runMonitoredJob, recordJobSkipped } = await import("./lib/job-monitor.js");
@@ -442,6 +482,8 @@ server = app.listen(PORT, () => {
         lockedSubs: result?.lockedSubs,
         reminders: result?.reminders,
         renewals: result?.renewalReminders,
+        scheduledPlansApplied: (result as unknown as { scheduledPlansApplied?: number })?.scheduledPlansApplied,
+        scheduledPlansFailed: (result as unknown as { scheduledPlansFailed?: number })?.scheduledPlansFailed,
       });
       return result;
     });
@@ -510,6 +552,7 @@ server = app.listen(PORT, () => {
 async function shutdown(signal: string) {
   log.info("shutdown.start", { signal });
   stopBackupScheduler();
+  agentWorker.stop();
   await new Promise<void>((resolve) => {
     server.close(() => resolve());
     setTimeout(resolve, 10000);

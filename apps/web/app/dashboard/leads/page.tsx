@@ -3,6 +3,7 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { useSearchParams } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
+import { useTelephony } from "@/components/dialer/TelephonyContext";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
 import { DynamicForm, buildContactPayload, contactToFormValues } from "@/components/dynamic/DynamicForm";
@@ -44,6 +45,8 @@ import { friendlyError, SuccessMsg } from "@/lib/user-messages";
 import { NotesPanel } from "@/components/crm/NotesPanel";
 import { CustomFieldsDetailPanel } from "@/components/custom-fields/CustomFieldsDetailPanel";
 import { ActivityHistoryPanel } from "@/components/activity/ActivityHistoryPanel";
+import { ContactCallHistory } from "@/components/dialer/ContactCallHistory";
+import { RevenueEmailPanel } from "@/components/crm/RevenueEmailPanel";
 
 interface Contact {
   id: string;
@@ -149,7 +152,8 @@ function isSecondaryListField(f: FieldDef): boolean {
 }
 
 export default function LeadsPage() {
-  const { token, role } = useAuth();
+  const { openDialer } = useTelephony();
+  const { token, role, user } = useAuth();
   const { money } = useBusinessCurrency();
   const searchParams = useSearchParams();
   const [leads, setLeads] = useState<Contact[]>([]);
@@ -161,6 +165,11 @@ export default function LeadsPage() {
   const [statusFilter, setStatusFilter] = useState("");
   /** Filter by assignee userId or "unassigned" */
   const [assignedToFilter, setAssignedToFilter] = useState("");
+  /** all | new | old — import-batch based New vs Old leads */
+  const [leadAgeFilter, setLeadAgeFilter] = useState<"all" | "new" | "old">("all");
+  const [ageCounts, setAgeCounts] = useState<{ all: number; new: number; old: number } | null>(
+    null
+  );
   const [urlFiltersApplied, setUrlFiltersApplied] = useState(false);
 
   useEffect(() => {
@@ -428,6 +437,7 @@ export default function LeadsPage() {
       if (search.trim()) q.set("search", search.trim());
       if (statusFilter) q.set("status", statusFilter);
       if (assignedToFilter) q.set("assignedTo", assignedToFilter);
+      if (leadAgeFilter === "new" || leadAgeFilter === "old") q.set("leadAge", leadAgeFilter);
 
       const apiRes = await api.getCrmContacts(`?${q.toString()}`, token);
       const data = apiRes.data as {
@@ -436,8 +446,10 @@ export default function LeadsPage() {
         page?: number;
         pageSize?: number;
         totalPages?: number;
+        ageCounts?: { all: number; new: number; old: number };
       } | undefined;
       if (apiRes.success && data?.contacts) {
+        if (data.ageCounts) setAgeCounts(data.ageCounts);
         const fetched = data.contacts;
         if (opts?.preserveOrder) {
           // Re-apply server field values but keep the on-screen order of the current page.
@@ -494,7 +506,7 @@ export default function LeadsPage() {
       if (!opts?.silent) setIsLoading(false);
       return { ok: false as const, total: serverTotal };
     },
-    [token, page, search, statusFilter, assignedToFilter, serverTotal]
+    [token, page, search, statusFilter, assignedToFilter, leadAgeFilter, serverTotal]
   );
 
   const fieldDefs: FieldDef[] = useMemo(() => {
@@ -943,17 +955,17 @@ export default function LeadsPage() {
     );
   }, [enriched, metaFilters, filterableFields]);
 
-  // Reset to first page when search/status/assignee filters change
+  // Reset to first page when search/status/assignee/age filters change
   useEffect(() => {
     setPage(1);
-  }, [search, statusFilter, assignedToFilter]);
+  }, [search, statusFilter, assignedToFilter, leadAgeFilter]);
 
-  // Server-driven load (page + search + status + assignee)
+  // Server-driven load (page + search + status + assignee + lead age)
   useEffect(() => {
     if (!token) return;
     void loadLeads({ page });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token, page, search, statusFilter, assignedToFilter]);
+  }, [token, page, search, statusFilter, assignedToFilter, leadAgeFilter]);
 
   const pageSizeUsed = Math.min(200, PAGE_SIZE > 50 ? PAGE_SIZE : 50);
   const totalFiltered = serverTotal;
@@ -1239,6 +1251,7 @@ export default function LeadsPage() {
         search: search.trim() || undefined,
         status: statusFilter || undefined,
         filterAssignedTo: assignedToFilter || undefined,
+        leadAge: leadAgeFilter === "new" || leadAgeFilter === "old" ? leadAgeFilter : undefined,
       };
     }
     return {
@@ -1248,6 +1261,7 @@ export default function LeadsPage() {
       search: search.trim() || undefined,
       status: statusFilter || undefined,
       filterAssignedTo: assignedToFilter || undefined,
+      leadAge: leadAgeFilter === "new" || leadAgeFilter === "old" ? leadAgeFilter : undefined,
     };
   };
 
@@ -1995,6 +2009,45 @@ export default function LeadsPage() {
         </div>
       )}
 
+      {/* New vs Old (latest ImportBatch) */}
+      <div
+        className="mb-3 flex flex-wrap gap-2"
+        role="group"
+        aria-label="Filter by import age"
+      >
+        {(
+          [
+            { key: "all" as const, label: "All Leads", count: ageCounts?.all },
+            { key: "new" as const, label: "New Leads", count: ageCounts?.new },
+            { key: "old" as const, label: "Old Leads", count: ageCounts?.old },
+          ] as const
+        ).map((tab) => {
+          const active = leadAgeFilter === tab.key;
+          return (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => {
+                setLeadAgeFilter(tab.key);
+                setPage(1);
+              }}
+              className={`min-h-9 rounded-lg border px-3 text-sm font-medium transition-colors ${
+                active
+                  ? "border-violet-500 bg-violet-500 text-white"
+                  : "border-border bg-background text-foreground hover:bg-muted/60"
+              }`}
+            >
+              {tab.label}
+              {typeof tab.count === "number" ? (
+                <span className={`ml-1.5 tabular-nums ${active ? "opacity-90" : "text-muted-foreground"}`}>
+                  ({tab.count.toLocaleString()})
+                </span>
+              ) : null}
+            </button>
+          );
+        })}
+      </div>
+
       {/* Filters — status + assignee + config-driven filter fields */}
       <div className="mm-filter-bar mb-3 items-stretch sm:items-center">
         {templateSlug && (
@@ -2259,7 +2312,21 @@ export default function LeadsPage() {
                   />
                   <div className="min-w-0 flex-1">
                     <div className="font-medium text-foreground truncate">{lead.name}</div>
-                    <div className="text-sm text-muted-foreground">{lead.phone || "—"}</div>
+                    <div className="text-sm text-muted-foreground flex items-center gap-2">
+                        <span>{lead.phone || "—"}</span>
+                        {lead.phone && user?.id && lead.assignedTo === user.id && (
+                          <button
+                            type="button"
+                            onClick={() => openDialer(lead.phone, lead)}
+                            className="p-1 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/20 border border-emerald-500/30"
+                            title="Call Now"
+                          >
+                            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z" />
+                            </svg>
+                          </button>
+                        )}
+                      </div>
                     {!hideCompanyUi && (
                       <div
                         className="text-xs text-muted-foreground truncate max-w-full"
@@ -2753,6 +2820,30 @@ export default function LeadsPage() {
               </div>
               {editingLead && (
                 <div className="mt-5 space-y-3">
+                  {editingLead.phone && user?.id && editingLead.assignedTo === user.id && (
+                    <div className="p-3 bg-emerald-500/10 border border-emerald-500/25 rounded-md flex items-center justify-between">
+                      <div>
+                        <div className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-400 uppercase tracking-wider">
+                          Cloud Telephony
+                        </div>
+                        <div className="text-sm font-medium text-foreground">
+                          {editingLead.phone}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => openDialer(editingLead.phone || "", editingLead)}
+                        className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-md shadow-sm flex items-center gap-2 transition-colors cursor-pointer"
+                        title="Bridge outbound call via AINVOX"
+                      >
+                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z" />
+                        </svg>
+                        Call Now
+                      </button>
+                    </div>
+                  )}
+
                   <div className="p-3 bg-background border border-border rounded-md">
                     <div className="flex items-center justify-between">
                       <div>
@@ -2802,14 +2893,22 @@ export default function LeadsPage() {
                 </div>
               )}
               {editingLead?.id ? (
-                <div className="mt-4 pt-4 border-t border-border">
-                  <NotesPanel
-                    entityType="contact"
-                    entityId={editingLead.id}
-                    compact
-                    title="Attached notes"
-                  />
-                </div>
+                <>
+                  <div className="mt-4 pt-4 border-t border-border">
+                    <RevenueEmailPanel contactId={editingLead.id} token={token} />
+                  </div>
+                  <div className="mt-4 pt-4 border-t border-border">
+                    <ContactCallHistory contactId={editingLead.id} token={token || undefined} />
+                  </div>
+                  <div className="mt-4 pt-4 border-t border-border">
+                    <NotesPanel
+                      entityType="contact"
+                      entityId={editingLead.id}
+                      compact
+                      title="Attached notes"
+                    />
+                  </div>
+                </>
               ) : null}
             </div>
             <div className="shrink-0 border-t border-border px-4 sm:px-5 pt-3 modal-footer-safe bg-background-secondary/60 relative z-10">

@@ -1,4 +1,7 @@
 "use client";
+import { TeamChatProvider } from "@/components/team-chat/TeamChatProvider";
+import { TelephonyProvider } from "@/components/dialer/TelephonyContext";
+import { DialerFloatingWidget } from "@/components/dialer/DialerFloatingWidget";
 
 import { useAuth } from "@/lib/auth-context";
 import { useRouter, usePathname } from "next/navigation";
@@ -126,9 +129,14 @@ export default function DashboardLayout({
     <PortalProvider>
       <PlanProvider>
         <AiQuotaModalProvider>
-          <DashboardShell>
-            <ModuleGate>{children}</ModuleGate>
-          </DashboardShell>
+          <TelephonyProvider>
+            <TeamChatProvider>
+              <DashboardShell>
+                <ModuleGate>{children}</ModuleGate>
+                <DialerFloatingWidget />
+              </DashboardShell>
+            </TeamChatProvider>
+          </TelephonyProvider>
         </AiQuotaModalProvider>
       </PlanProvider>
     </PortalProvider>

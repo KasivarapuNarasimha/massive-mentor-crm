@@ -1,5 +1,12 @@
 import { Router } from "express";
 import {
+  generateRevenueEmailHandler,
+  dispatchRevenueEmailHandler,
+  getLeadEmailHistoryHandler,
+  getRevenueEmailAnalyticsHandler,
+  setLeadSuppressionHandler,
+} from "../controllers/revenue-email.controller.js";
+import {
   listContacts,
   getContact,
   createContactHandler,
@@ -181,5 +188,12 @@ router.get("/ai/followup-engine/contact/:id", requireAuth, aiFollowupEngineConta
 router.post("/ai/followup-engine/refresh", requireAuth, aiFollowupEngineRefresh);
 router.post("/ai/followup-engine/map", requireAuth, aiFollowupEngineMap);
 router.post("/ai/followup-engine/:id/act", requireAuth, aiFollowupEngineAct);
+
+// AI Revenue Email Automation (Stage 9.4)
+router.post("/email/generate", requireAuth, generateRevenueEmailHandler);
+router.post("/email/dispatch", requireAuth, dispatchRevenueEmailHandler);
+router.get("/email/history/:contactId", requireAuth, getLeadEmailHistoryHandler);
+router.get("/email/analytics", requireAuth, getRevenueEmailAnalyticsHandler);
+router.post("/email/suppress", requireAuth, setLeadSuppressionHandler);
 
 export default router;

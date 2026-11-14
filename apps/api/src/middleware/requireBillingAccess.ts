@@ -25,6 +25,10 @@ const ALLOW_PREFIXES = [
   "/api/demo",
   // Meta WhatsApp Cloud API webhook (public GET challenge + POST events)
   "/api/integrations/whatsapp/webhook",
+  // Smartflo Cloud Telephony webhook (public events)
+  "/api/telephony/webhooks",
+  // Inbound Lead Webhook (authenticated via tenant API key / secret)
+  "/api/leads/inbound/webhook",
 ];
 
 function isAllowedPath(path: string): boolean {
@@ -71,6 +75,7 @@ const CRM_PREFIXES = [
   "/api/integrations",
   "/api/backups",
   "/api/businesses",
+  "/api/telephony",
 ];
 
 export async function requireBillingAccess(

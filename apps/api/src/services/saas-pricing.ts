@@ -130,11 +130,14 @@ function applyTax(input: {
   );
   const discountRoom = Math.max(0, input.subscriptionBase - prorationCredit);
   const discountAmount = roundInr(Math.min(Math.max(0, input.discountAmount), discountRoom));
+  // Under approved commercial pricing configuration:
+  // 18% GST applies ONLY to the subscription amount.
+  // The ₹30,000 setup fee is added without GST.
   const taxable = roundInr(
-    Math.max(0, input.subscriptionBase - discountAmount - prorationCredit) + input.setupFee
+    Math.max(0, input.subscriptionBase - discountAmount - prorationCredit)
   );
   const gst = roundInr(taxable * GST_RATE);
-  const total = roundInr(taxable + gst);
+  const total = roundInr(taxable + input.setupFee + gst);
   return { discountAmount, prorationCredit, taxable, gst, total };
 }
 
@@ -168,17 +171,19 @@ export function quoteSaasCharge(input: {
   let subscriptionBase: number;
   let setupFee = 0;
 
-  if (input.purpose === "renewal") {
+  if (input.purpose === "renewal" || input.purpose === "upgrade" || input.purpose === "downgrade") {
     const hasStoredBase =
       perUserContract ||
       finiteNumber(contract?.basePrice) != null ||
       finiteNumber(contract?.subscriptionBase) != null;
-    if (!hasStoredBase && !input.existingPaidSubscription) {
+    if (!hasStoredBase && !input.existingPaidSubscription && input.purpose === "renewal") {
       throw new Error("Renewal requires an existing subscription");
     }
     if (perUserContract) {
       userCount = assertUserCount(
-        contract?.userCount ?? input.userCount ?? defaultUserCount(parsed.tier)
+        input.purpose === "renewal"
+          ? (contract?.userCount ?? input.userCount ?? defaultUserCount(parsed.tier))
+          : (input.userCount ?? contract?.userCount ?? defaultUserCount(parsed.tier))
       );
       unitPrice = perUserUnit(parsed.tier, parsed.billingCycle);
       subscriptionBase = roundInr(userCount * unitPrice);
@@ -188,11 +193,17 @@ export function quoteSaasCharge(input: {
       unitPrice = subscriptionBase;
       pricingVersion = "legacy";
     }
+    setupFee = 0;
   } else {
     userCount = assertUserCount(input.userCount ?? defaultUserCount(parsed.tier));
     unitPrice = perUserUnit(parsed.tier, parsed.billingCycle);
     subscriptionBase = roundInr(userCount * unitPrice);
-    if (!input.setupFeePaid) setupFee = SETUP_FEE_INR;
+    const isFirstPurchase = !input.setupFeePaid && !input.existingPaidSubscription;
+    if (isFirstPurchase) {
+      setupFee = SETUP_FEE_INR;
+    } else {
+      setupFee = 0;
+    }
   }
 
   const tax = applyTax({

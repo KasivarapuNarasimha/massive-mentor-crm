@@ -208,3 +208,7 @@ export function usePortal() {
   if (!ctx) throw new Error("usePortal must be used within PortalProvider");
   return ctx;
 }
+
+export function useSafePortal() {
+  return useContext(PortalContext);
+}

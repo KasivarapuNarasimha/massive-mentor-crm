@@ -783,7 +783,7 @@ export const ACTION_REGISTRY: Record<string, ActionDef<any>> = {
 
   create_meeting: {
     name: "create_meeting",
-    description: "Schedule a meeting with optional contact",
+    description: "Schedule a meeting with mandatory CRM lead/contact",
     category: "crm",
     risk: "low",
     modules: ["meetings", "leads"],
@@ -809,6 +809,14 @@ export const ACTION_REGISTRY: Record<string, ActionDef<any>> = {
         contactId = c.id;
         label = c.label;
       }
+      if (!contactId) {
+        return {
+          ok: false,
+          status: "needs_input",
+          message: "Please select a CRM Lead before scheduling this appointment.",
+          missingFields: ["contact"],
+        };
+      }
       const scheduledAt = resolveDueDate(args.when || args.scheduledAt);
       if (!scheduledAt) {
         return { ok: false, status: "needs_input", message: "When should the meeting be?", missingFields: ["when"] };
@@ -819,14 +827,14 @@ export const ACTION_REGISTRY: Record<string, ActionDef<any>> = {
       }
       return {
         ok: true,
-        args: { ...args, title, scheduledAt, contact: contactId ? { id: contactId } : null },
+        args: { ...args, title, scheduledAt, contact: { id: contactId } },
       };
     },
     execute: async (ctx, args) => {
       const meeting = await createMeeting(ctx.userId, {
         title: args.title,
         scheduledAt: args.scheduledAt!,
-        contactId: args.contact ? (args.contact as { id: string }).id : null,
+        contactId: (args.contact as { id: string }).id,
         durationMin: args.durationMin || 30,
         notes: args.notes,
       });

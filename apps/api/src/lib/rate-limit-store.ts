@@ -184,15 +184,15 @@ export async function tryCreateRedisStore(
       del: (k: string) => Promise<unknown>;
       quit: () => Promise<unknown>;
     };
-    type RedisCtor = new (
+    type RedisCtorType = new (
       url: string,
       opts?: Record<string, unknown>
     ) => RedisClient;
-    let RedisCtor: RedisCtor | null = null;
+    let RedisCtor: RedisCtorType | null = null;
     try {
       // @ts-expect-error optional dependency — may be absent
       const redisMod = await import("ioredis");
-      RedisCtor = redisMod.default as RedisCtor;
+      RedisCtor = redisMod.default as RedisCtorType;
     } catch {
       RedisCtor = null;
     }

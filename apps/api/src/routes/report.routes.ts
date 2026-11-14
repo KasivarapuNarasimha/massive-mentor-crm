@@ -13,6 +13,7 @@ import {
   restoreDb,
 } from "../controllers/report.controller.js";
 import { requireAuth, requireRole } from "../middleware/auth.js";
+import { getRevenueCommandCenterHandler, startRevenueObjectiveHandler } from "../controllers/revenue-command.controller.js";
 
 const router: Router = Router();
 
@@ -36,6 +37,8 @@ const upload = multer({
 });
 
 router.get("/dashboard", requireAuth, getDashboardReports);
+router.get("/revenue-command", requireAuth, getRevenueCommandCenterHandler);
+router.post("/revenue-objective", requireAuth, startRevenueObjectiveHandler);
 router.get("/export/csv", requireAuth, exportCsv);
 router.get("/export/pdf", requireAuth, exportPdf);
 router.get("/export/xlsx", requireAuth, exportXlsx);

@@ -13,7 +13,7 @@ const INPUT_CLASS =
 
 export default function SuperAdminLoginPage() {
   const router = useRouter();
-  const [email, setEmail] = useState("team@massivementor.in");
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -90,7 +90,7 @@ export default function SuperAdminLoginPage() {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 className={INPUT_CLASS}
-                placeholder="team@massivementor.in"
+                placeholder="Enter your staff email"
               />
             </div>
             <div>

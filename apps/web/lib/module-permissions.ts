@@ -6,11 +6,13 @@
 export const ROUTE_MODULE: Record<string, string> = {
   "/dashboard": "dashboard",
   "/dashboard/leads": "leads",
+  "/dashboard/dialer": "dialer",
   "/dashboard/assignments": "leads",
   "/dashboard/media": "media",
   "/dashboard/whatsapp": "whatsapp",
   "/dashboard/clients": "clients",
   "/dashboard/deals": "deals",
+  "/dashboard/quotations": "quotations",
   "/dashboard/tasks": "tasks",
   "/dashboard/meetings": "meetings",
   "/dashboard/notes": "notes",
@@ -18,6 +20,9 @@ export const ROUTE_MODULE: Record<string, string> = {
   "/dashboard/reports": "reports",
   "/dashboard/ai-sales": "ai_sales",
   "/dashboard/mentor": "mentor",
+  "/dashboard/agents": "mentor",
+  "/dashboard/agents/workflows": "mentor",
+  "/dashboard/agents/runs": "mentor",
   "/dashboard/marketing": "marketing",
   "/dashboard/swot": "swot",
   "/dashboard/roadmap": "roadmap",
@@ -35,6 +40,7 @@ export const ROUTE_MODULE: Record<string, string> = {
   "/dashboard/approvals": "approvals",
   "/dashboard/activity": "activity",
   "/dashboard/team": "team",
+  "/dashboard/team-chat": "team_chat",
   "/dashboard/billing": "billing",
   "/dashboard/security": "settings",
   "/dashboard/backups": "backups",
@@ -118,4 +124,14 @@ export function filterNavByModules<T extends { href: string }>(
     });
   }
   return items.filter((item) => canAccessPath(item.href, modules, { loaded: true }));
+}
+
+export function includeGrantedNavItem<T extends { href: string }>(
+  items: T[],
+  entry: T | undefined,
+  modules: string[] | null | undefined
+): T[] {
+  if (!entry || !modules || !modules.includes("quotations")) return items;
+  if (items.some((item) => item.href === entry.href)) return items;
+  return [...items, entry];
 }

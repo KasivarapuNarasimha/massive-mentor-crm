@@ -11,13 +11,13 @@ import { prisma } from "../lib/prisma.js";
 
 /** True when user has at least one non-deleted customer business (member or owner). */
 export async function userHasActiveCustomerBusiness(userId: string): Promise<boolean> {
-  // Match ensureDefaultBusiness: null portalKind is still a real customer workspace
+  // Match ensureDefaultBusiness: only genuinely active customer workspaces qualify
   const activeMember = await prisma.businessMember.findFirst({
     where: {
       userId,
       business: {
         isDemo: false,
-        status: { not: "deleted" },
+        status: "active",
         NOT: { portalKind: "demo" },
       },
     },
@@ -29,7 +29,7 @@ export async function userHasActiveCustomerBusiness(userId: string): Promise<boo
     where: {
       ownerUserId: userId,
       isDemo: false,
-      status: { not: "deleted" },
+      status: "active",
       NOT: { portalKind: "demo" },
     },
     select: { id: true },

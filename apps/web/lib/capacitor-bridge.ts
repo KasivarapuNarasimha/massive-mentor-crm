@@ -112,7 +112,8 @@ export async function installCapacitorBridge(): Promise<() => void> {
 
   // Mark document for CSS hooks (safe-area / touch tweaks)
   document.documentElement.classList.add("mm-capacitor-native");
-  document.documentElement.dataset.mmNative = "android";
+  const capPlatform = (window as unknown as { Capacitor?: { getPlatform?: () => string } }).Capacitor?.getPlatform?.();
+  document.documentElement.dataset.mmNative = (capPlatform || "native").toLowerCase();
 
   // --- Back button ---
   try {

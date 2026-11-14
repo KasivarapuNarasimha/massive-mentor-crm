@@ -21,12 +21,16 @@ import {
 } from "@/lib/plan-entitlements";
 import { FeatureGate } from "@/components/billing/FeatureGate";
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
-import { canAccessPath, filterNavByModules } from "@/lib/module-permissions";
+import { canAccessPath, filterNavByModules, includeGrantedNavItem } from "@/lib/module-permissions";
 import { NAV_HIERARCHY, findActiveSubModuleId, type NavMainKey } from "@/lib/nav-hierarchy";
 import { FeatureSearch } from "@/components/dashboard/FeatureSearch";
 import { canViewTeamActivity } from "@/lib/team-activity-access";
 import { emitTeamActivityFromNotification } from "@/lib/team-activity-events";
 import { TeamActivityToaster } from "@/components/team/TeamActivityToaster";
+import { useTeamChat } from "@/components/team-chat/TeamChatProvider";
+import { QuickChat } from "@/components/team-chat/QuickChat";
+import { TelephonyProvider } from "@/components/dialer/TelephonyContext";
+import { DialerFloatingWidget } from "@/components/dialer/DialerFloatingWidget";
 import { installCapacitorBridge } from "@/lib/capacitor-bridge";
 import { ensureNativePushRegistration } from "@/lib/native-push";
 
@@ -105,6 +109,16 @@ const navItems: NavItem[] = [
     ),
   },
   {
+    href: "/dashboard/agents",
+    label: "Autonomous Agents",
+    badge: "Runtime",
+    icon: (
+      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
+      </svg>
+    ),
+  },
+  {
     href: "/dashboard/marketing",
     label: "Marketing AI",
     icon: (
@@ -128,6 +142,43 @@ const navItems: NavItem[] = [
 // CRM section items (added for Phase 3 without modifying existing)
 const crmNavItems: NavItem[] = [
   {
+    href: "/dashboard/whatsapp",
+    label: "WhatsApp",
+    icon: (
+      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
+      </svg>
+    ),
+  },
+  {
+    href: "/dashboard/team-chat",
+    label: "Team Chat",
+    icon: (
+      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
+      </svg>
+    ),
+  },
+  {
+    href: "/dashboard/media",
+    label: "Media Library",
+    icon: (
+      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+      </svg>
+    ),
+  },
+  {
+    href: "/dashboard/dialer",
+    label: "Dialer",
+    icon: (
+      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z" />
+      </svg>
+    ),
+  },
+
+  {
     href: "/dashboard/leads",
     label: "Leads",
     icon: (
@@ -145,24 +196,7 @@ const crmNavItems: NavItem[] = [
       </svg>
     ),
   },
-  {
-    href: "/dashboard/media",
-    label: "Media Library",
-    icon: (
-      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
-      </svg>
-    ),
-  },
-  {
-    href: "/dashboard/whatsapp",
-    label: "WhatsApp",
-    icon: (
-      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
-      </svg>
-    ),
-  },
+
   {
     href: "/dashboard/clients",
     label: "Clients",
@@ -178,6 +212,15 @@ const crmNavItems: NavItem[] = [
     icon: (
       <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 01-2-2" />
+      </svg>
+    ),
+  },
+  {
+    href: "/dashboard/quotations",
+    label: "Quotations",
+    icon: (
+      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
       </svg>
     ),
   },
@@ -532,6 +575,7 @@ const ERP_PHASE2_ITEMS: Array<NavItem & { moduleKey: string }> = [
 
 export function DashboardShell({ children }: { children: React.ReactNode }) {
   const { user, logout, token, role: authRole } = useAuth();
+  const { overview: chatOverview, enabled: chatEnabled } = useTeamChat();
   const { portal, workspaceRole, setWorkspaceRole, isLoading: portalLoading } = usePortal();
   const { can, requireFeature, plan, isTrial, planStatus, licenseStatus, accessKnown, loading: planLoading } = usePlan();
   const pathname = usePathname();
@@ -1001,8 +1045,24 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
 
   /** Flat list then split into CRM | ERP | Settings for sidebar clarity */
   const allSidebarItems = (() => {
-    const merged = [...primaryNav, ...crmNav];
+    const merged = includeGrantedNavItem(
+      [...primaryNav, ...crmNav]
+        .filter((item) => item.href !== "/dashboard/team-chat" || chatEnabled)
+        .map((item) =>
+          item.href === "/dashboard/team-chat"
+            ? { ...item, badge: chatOverview.unreadTotal || undefined }
+            : item
+        ),
+      resolveNav(crmNavItems).find((item) => item.href === "/dashboard/quotations"),
+      moduleKeys
+    );
     const seen = new Set(merged.map((i) => i.href));
+    // Explicit server grant; works with old portal menu seeds for every role.
+    if (chatEnabled && moduleKeys?.includes("team_chat") && !seen.has("/dashboard/team-chat")) {
+      merged.push({ href: "/dashboard/team-chat", label: "Team Chat", badge: chatOverview.unreadTotal || undefined,
+        icon: <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeWidth={2} d="M4 4h16v12H8l-4 4V4Z"/></svg> });
+      seen.add("/dashboard/team-chat");
+    }
     const canErpDash =
       !moduleKeys ||
       moduleKeys.includes("erp") ||
@@ -1343,7 +1403,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     : `calc(${NAV_H} + ${FIELD_BAR_H})`;
 
   return (
-    <>
+    <TelephonyProvider>
       <TeamActivityToaster />
     <div
       className="min-h-screen min-h-dvh bg-background text-foreground overflow-x-hidden safe-top"
@@ -1916,6 +1976,8 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
         </div>
       </nav>
     </div>
-    </>
+    <QuickChat hidden={sidebarOpen || notifOpen || userMenuOpen}/>
+      <DialerFloatingWidget />
+    </TelephonyProvider>
   );
 }
