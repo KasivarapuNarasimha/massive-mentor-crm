@@ -52,7 +52,7 @@ function deriveWhatsAppStatus(opts: {
  * Resolve WhatsApp integration for any member of the tenant.
  * Prefer business-scoped row; fall back to any active member connection on that business.
  */
-export async function getWhatsAppIntegrationForTenant(userId: string) {
+export async function getWhatsAppIntegrationForTenant(userId: string, allowInactive = false) {
   const businessId = await getUserBusinessId(userId);
 
   if (businessId) {
@@ -60,7 +60,7 @@ export async function getWhatsAppIntegrationForTenant(userId: string) {
       where: {
         provider: "whatsapp",
         businessId,
-        isActive: true,
+        ...(allowInactive ? {} : { isActive: true }),
       },
       orderBy: { updatedAt: "desc" },
     });
@@ -83,7 +83,7 @@ export async function getWhatsAppIntegrationForTenant(userId: string) {
         where: {
           provider: "whatsapp",
           userId: { in: memberIds },
-          isActive: true,
+          ...(allowInactive ? {} : { isActive: true }),
         },
         orderBy: { updatedAt: "desc" },
       });
@@ -333,11 +333,13 @@ export type WhatsAppValidateResult = {
 export async function validateWhatsAppCredentials(opts: {
   accessToken: string;
   phoneNumberId: string;
+  wabaId?: string;
   apiVersion?: string;
 }): Promise<WhatsAppValidateResult> {
   const accessToken = normalizeWhatsAppAccessToken(opts.accessToken);
   const phoneNumberId = normalizePhoneNumberId(opts.phoneNumberId);
   const apiVersion = (opts.apiVersion || "v19.0").trim().replace(/^\//, "") || "v19.0";
+  let wabaId = opts.wabaId ? String(opts.wabaId).trim() : undefined;
 
   if (!accessToken) {
     return {
@@ -357,16 +359,19 @@ export async function validateWhatsAppCredentials(opts: {
     };
   }
 
-  const fields = [
+  // 1. Query Phone Number node using valid supported fields
+  // NOTE: In Meta Graph API, Phone Number node DOES NOT support whatsapp_business_account field
+  const phoneFields = [
+    "id",
     "display_phone_number",
     "verified_name",
     "quality_rating",
     "code_verification_status",
-    "whatsapp_business_account{id,name}",
   ].join(",");
-  const url = `https://graph.facebook.com/${apiVersion}/${phoneNumberId}?fields=${encodeURIComponent(fields)}`;
+  const phoneUrl = `https://graph.facebook.com/${apiVersion}/${phoneNumberId}?fields=${encodeURIComponent(phoneFields)}`;
+
   try {
-    const res = await fetch(url, {
+    const res = await fetch(phoneUrl, {
       method: "GET",
       headers: {
         Authorization: `Bearer ${accessToken}`,
@@ -374,29 +379,55 @@ export async function validateWhatsAppCredentials(opts: {
       },
     });
     const json = (await res.json().catch(() => ({}))) as {
+      id?: string;
       display_phone_number?: string;
       verified_name?: string;
       quality_rating?: string;
-      whatsapp_business_account?: { id?: string; name?: string };
+      code_verification_status?: string;
       error?: { message?: string; type?: string; code?: number };
     };
+
     if (!res.ok) {
-      const msg = json.error?.message || `Meta API error ${res.status}`;
-      if (/cannot parse access token|invalid oauth/i.test(msg)) {
-        return {
-          ok: false,
-          error: `${msg}. Fix: use a permanent System User token from Meta (starts with EAA). Do not prefix with Bearer.`,
-        };
+      let msg = json.error?.message || `Meta API error ${res.status}`;
+      if (/application has been deleted/i.test(msg)) {
+        msg = "Meta WhatsApp Cloud API Error: The Meta Application associated with your token has been deleted or deactivated in Meta Business Suite. Please create a permanent System User Token under an active Meta App and update CRM Settings -> Integrations -> WhatsApp.";
+      } else if (/cannot parse access token|invalid oauth/i.test(msg)) {
+        msg = `${msg}. Fix: use a permanent System User token from Meta (starts with EAA). Do not prefix with Bearer.`;
+      } else if (json.error?.code === 100 && /does not exist/i.test(msg)) {
+        msg = `Phone Number ID ${phoneNumberId} does not exist or is not accessible with this token. Check Phone Number ID in Meta WhatsApp -> API Setup.`;
       }
       return { ok: false, error: msg };
     }
-    const waba = json.whatsapp_business_account;
+
+    let wabaName: string | undefined;
+
+    // 2. Query WABA details directly on WABA node if wabaId provided
+    if (wabaId) {
+      try {
+        const wabaFields = ["id", "name", "currency", "timezone_id"].join(",");
+        const wabaUrl = `https://graph.facebook.com/${apiVersion}/${wabaId}?fields=${encodeURIComponent(wabaFields)}`;
+        const wabaRes = await fetch(wabaUrl, {
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            Accept: "application/json",
+          },
+        });
+        if (wabaRes.ok) {
+          const wabaJson = (await wabaRes.json().catch(() => ({}))) as { id?: string; name?: string };
+          if (wabaJson.name) wabaName = wabaJson.name;
+          if (wabaJson.id) wabaId = wabaJson.id;
+        }
+      } catch {
+        // Non-blocking WABA metadata enrichment
+      }
+    }
+
     return {
       ok: true,
       displayName: json.verified_name || json.display_phone_number || phoneNumberId,
       phoneDisplay: json.display_phone_number || undefined,
-      wabaName: waba?.name || undefined,
-      wabaId: waba?.id || undefined,
+      wabaName: wabaName || undefined,
+      wabaId: wabaId || undefined,
       qualityRating: json.quality_rating || undefined,
     };
   } catch (e) {
@@ -408,10 +439,11 @@ export async function validateWhatsAppCredentials(opts: {
 export async function testWhatsAppConnection(
   userId: string
 ): Promise<WhatsAppValidateResult & { connectionStatus?: string }> {
-  const int = await getWhatsAppIntegrationForTenant(userId);
+  const int = await getWhatsAppIntegrationForTenant(userId, true);
   const cfg = (int?.config || {}) as Record<string, unknown>;
   const accessToken = normalizeWhatsAppAccessToken(String(cfg.accessToken || ""));
   const phoneNumberId = normalizePhoneNumberId(String(cfg.phoneNumberId || ""));
+  const wabaId = String(cfg.wabaId || "");
   const apiVersion = String(cfg.apiVersion || "v19.0");
 
   if (!accessToken || !phoneNumberId) {
@@ -422,7 +454,7 @@ export async function testWhatsAppConnection(
     };
   }
 
-  const result = await validateWhatsAppCredentials({ accessToken, phoneNumberId, apiVersion });
+  const result = await validateWhatsAppCredentials({ accessToken, phoneNumberId, wabaId, apiVersion });
   if (result.ok) {
     await upsertIntegration(
       userId,
@@ -430,8 +462,8 @@ export async function testWhatsAppConnection(
       {
         displayName: result.displayName,
         phoneDisplay: result.phoneDisplay,
-        wabaName: result.wabaName,
-        wabaId: result.wabaId,
+        wabaName: result.wabaName || cfg.wabaName,
+        wabaId: result.wabaId || wabaId || cfg.wabaId,
         qualityRating: result.qualityRating,
       },
       {
@@ -475,13 +507,14 @@ export async function configureAndValidateWhatsApp(
   config: {
     accessToken?: string;
     phoneNumberId?: string;
+    wabaId?: string;
     verifyToken?: string;
     appSecret?: string;
     apiVersion?: string;
   }
 ) {
   const businessId = await getUserBusinessId(userId);
-  const existing = await getWhatsAppIntegrationForTenant(userId);
+  const existing = await getWhatsAppIntegrationForTenant(userId, true);
   const prev = (existing?.config || {}) as Record<string, unknown>;
   const accessToken = normalizeWhatsAppAccessToken(
     (config.accessToken || prev.accessToken || "") as string
@@ -489,6 +522,7 @@ export async function configureAndValidateWhatsApp(
   const phoneNumberId = normalizePhoneNumberId(
     (config.phoneNumberId || prev.phoneNumberId || "") as string
   );
+  const wabaId = String(config.wabaId || prev.wabaId || "").trim();
   const apiVersion = String(config.apiVersion || prev.apiVersion || "v19.0").trim() || "v19.0";
 
   let verifyToken =
@@ -521,7 +555,7 @@ export async function configureAndValidateWhatsApp(
     }
   }
 
-  const validation = await validateWhatsAppCredentials({ accessToken, phoneNumberId, apiVersion });
+  const validation = await validateWhatsAppCredentials({ accessToken, phoneNumberId, wabaId, apiVersion });
   if (!validation.ok) {
     await upsertIntegration(
       userId,
@@ -694,7 +728,7 @@ export async function sendWhatsAppMessage(
   userId: string,
   to: string,
   message: string,
-  opts?: { contactId?: string; templateName?: string; templateParams?: string[] }
+  opts?: { contactId?: string; templateName?: string; templateLanguage?: string; templateParams?: string[] }
 ) {
   const { resolveWhatsAppMode, prepareBasicWhatsAppOpen } = await import(
     "./whatsapp-mode.service.js"
@@ -759,6 +793,7 @@ export async function sendWhatsAppMessage(
       body,
       contactId: opts?.contactId,
       templateName: opts?.templateName,
+      templateLanguage: opts?.templateLanguage,
       templateParams: opts?.templateParams,
       lastInboundAt,
     });

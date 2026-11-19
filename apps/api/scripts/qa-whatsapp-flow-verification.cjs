@@ -219,4 +219,49 @@ describe("WhatsApp Complete Flow & Policy Verification Suite", () => {
       assert.equal(sendCount, 2);
     });
   });
+
+  // 6. Graph API Endpoints & Field Queries Verification
+  describe("6. Meta Graph API Endpoints & Object Field Verification", () => {
+    test("6.1 Phone Number endpoint URL does NOT query invalid whatsapp_business_account field", async () => {
+      const fs = require("node:fs");
+      const path = require("node:path");
+      const srcPath = path.resolve(__dirname, "../src/services/integration.service.ts");
+      const code = fs.readFileSync(srcPath, "utf-8");
+      
+      // Verify the phoneFields array does not contain whatsapp_business_account
+      assert.doesNotMatch(
+        code,
+        /whatsapp_business_account\{id,name\}/,
+        "Phone number query must NOT request non-existing field whatsapp_business_account"
+      );
+      assert.ok(code.includes("display_phone_number"));
+      assert.ok(code.includes("code_verification_status"));
+    });
+
+    test("6.2 validateWhatsAppCredentials checks Phone Number ID and accepts optional WABA ID", async () => {
+      const { validateWhatsAppCredentials } = await import("../dist/services/integration.service.js");
+      assert.equal(typeof validateWhatsAppCredentials, "function");
+
+      // Empty credentials fail-fast without network call
+      const res1 = await validateWhatsAppCredentials({ accessToken: "", phoneNumberId: "" });
+      assert.equal(res1.ok, false);
+      assert.match(res1.error, /Access token is empty/i);
+
+      // Bearer prefix in token handled / rejected with helpful message
+      const res2 = await validateWhatsAppCredentials({ accessToken: "Bearer EAA123", phoneNumberId: "431792333360773" });
+      assert.equal(res2.ok, false);
+      assert.match(res2.error, /Do not prefix with Bearer|Invalid OAuth|Access token/i);
+    });
+
+    test("6.3 Access token is never exposed in returned validation payload", async () => {
+      const { validateWhatsAppCredentials } = await import("../dist/services/integration.service.js");
+      const secretToken = "EAAdummySecretToken1234567890abcdef";
+      const res = await validateWhatsAppCredentials({
+        accessToken: secretToken,
+        phoneNumberId: "invalid_id",
+      });
+      const serialized = JSON.stringify(res);
+      assert.equal(serialized.includes(secretToken), false, "Access token must NEVER appear in validation result");
+    });
+  });
 });

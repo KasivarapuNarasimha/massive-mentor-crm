@@ -134,6 +134,7 @@ export default function IntegrationsPage() {
 
   const [accessToken, setAccessToken] = useState("");
   const [phoneNumberId, setPhoneNumberId] = useState("");
+  const [wabaId, setWabaId] = useState("");
   const [verifyToken, setVerifyToken] = useState("");
   const [appSecret, setAppSecret] = useState("");
   const [apiVersion, setApiVersion] = useState("v19.0");
@@ -191,6 +192,7 @@ export default function IntegrationsPage() {
       setIntegrations(res.data.integrations);
       const w = res.data.integrations.find((i) => i.provider === "whatsapp");
       if (w?.configPreview?.phoneNumberId) setPhoneNumberId(w.configPreview.phoneNumberId);
+      if (w?.configPreview?.wabaId) setWabaId(w.configPreview.wabaId);
       if (w?.configPreview?.apiVersion) setApiVersion(w.configPreview.apiVersion);
       const vt = w?.webhook?.verifyToken || w?.configPreview?.verifyToken;
       if (vt) setVerifyToken((prev) => prev || vt);
@@ -227,6 +229,7 @@ export default function IntegrationsPage() {
       {
         accessToken: accessToken.trim().replace(/^Bearer\s+/i, "").trim(),
         phoneNumberId: phoneNumberId.trim(),
+        wabaId: wabaId.trim() || undefined,
         apiVersion,
       },
       token
@@ -309,6 +312,9 @@ export default function IntegrationsPage() {
       apiVersion: apiVersion || "v19.0",
       verifyToken: vt,
     };
+    if (wabaId.trim()) {
+      config.wabaId = wabaId.trim();
+    }
     if (accessToken.trim()) {
       config.accessToken = accessToken.trim().replace(/^Bearer\s+/i, "").trim();
     }
@@ -714,6 +720,15 @@ export default function IntegrationsPage() {
                   value={phoneNumberId}
                   onChange={(e) => setPhoneNumberId(e.target.value)}
                   placeholder="From Meta WhatsApp → API Setup"
+                  className="mm-input"
+                />
+              </div>
+              <div>
+                <label className="block mm-secondary mb-1">WhatsApp Business Account ID (WABA ID) (Optional)</label>
+                <input
+                  value={wabaId}
+                  onChange={(e) => setWabaId(e.target.value)}
+                  placeholder="From Meta WhatsApp → API Setup (e.g. 504485812741065)"
                   className="mm-input"
                 />
               </div>
