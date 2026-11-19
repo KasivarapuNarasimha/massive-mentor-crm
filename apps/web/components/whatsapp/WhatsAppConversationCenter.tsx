@@ -677,6 +677,7 @@ export function WhatsAppConversationCenter() {
           open={templateModalOpen}
           onClose={() => setTemplateModalOpen(false)}
           token={token || ""}
+          conversationId={selectedId || conv?.id}
           contact={{
             id: String(resolvedContactId || ""),
             name: String(contact?.name || conv?.contactName || activeConvFromList?.contactName || "Customer"),

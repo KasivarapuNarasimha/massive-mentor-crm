@@ -1921,10 +1921,28 @@ class ApiClient {
       totalPages: number;
     }>(`/whatsapp/conversations/${id}/messages?page=${page}&pageSize=80`, token);
   }
-  async sendWaMessage(id: string, body: string, token?: string | null) {
+  async sendWaMessage(
+    id: string,
+    bodyOrPayload:
+      | string
+      | {
+          body?: string;
+          templateName?: string;
+          templateLanguage?: string;
+          templateParams?: string[];
+          templateHeader?: {
+            type: "document" | "image" | "text";
+            document?: { id?: string; link?: string; filename?: string };
+            image?: { id?: string; link?: string };
+            text?: string;
+          };
+        },
+    token?: string | null
+  ) {
+    const payload = typeof bodyOrPayload === "string" ? { body: bodyOrPayload } : bodyOrPayload;
     return this.post<Record<string, unknown>>(
       `/whatsapp/conversations/${id}/messages`,
-      { body },
+      payload,
       token
     );
   }

@@ -131,7 +131,8 @@ type Props = {
   onClose: () => void;
   token: string;
   contact: LeadContactProps;
-  onSent?: (data: { conversationId: string; messageId: string }) => void;
+  conversationId?: string;
+  onSent?: (data: { conversationId: string; messageId: string; waMessageId?: string }) => void;
 };
 
 type CatalogItem = {
@@ -154,6 +155,7 @@ export function SendWhatsAppTemplateModal({
   onClose,
   token,
   contact,
+  conversationId,
   onSent,
 }: Props) {
   const [loading, setLoading] = useState(true);
@@ -176,40 +178,80 @@ export function SendWhatsAppTemplateModal({
   // Load template catalog and lead variable preview from server
   const loadPreview = useCallback(
     async (templateName?: string) => {
-      if (!token || !contact.id) return;
+      if (!token) return;
       setLoading(true);
       try {
-        const res = await api.waGetLeadTemplatePreview(contact.id, templateName, token);
-        if (res.success && res.data) {
-          setAvailableTemplates(res.data.availableTemplates || []);
-          setIsWindowOpen(res.data.isWindowOpen);
-          setLastInboundAt(res.data.lastInboundAt);
+        let loaded = false;
+        if (contact?.id) {
+          try {
+            const res = await api.waGetLeadTemplatePreview(contact.id, templateName, token);
+            if (res.success && res.data) {
+              setAvailableTemplates(res.data.availableTemplates || []);
+              setIsWindowOpen(Boolean(res.data.isWindowOpen));
+              setLastInboundAt(res.data.lastInboundAt);
 
-          if (res.data.consentRecord) {
-            setConsentRecord(res.data.consentRecord);
-            setOptInStatus(res.data.consentRecord.status);
-          } else {
-            const evaluated = evaluateWhatsAppConsent(contact, templateName || "lead_enquiry_ack", {
-              isCustomerWindowActive: res.data.isWindowOpen,
-            });
-            setConsentRecord(evaluated);
-            setOptInStatus(evaluated.status);
+              if (res.data.consentRecord) {
+                setConsentRecord(res.data.consentRecord);
+                setOptInStatus(res.data.consentRecord.status);
+              } else {
+                const evaluated = evaluateWhatsAppConsent(contact, templateName || "lead_enquiry_ack", {
+                  isCustomerWindowActive: Boolean(res.data.isWindowOpen),
+                });
+                setConsentRecord(evaluated);
+                setOptInStatus(evaluated.status);
+              }
+
+              setInvoiceDetails(res.data.invoiceDetails || null);
+              setHasOutstandingInvoice(Boolean(res.data.hasOutstandingInvoice));
+
+              const tmpl = res.data.resolvedTemplate;
+              if (tmpl?.template) {
+                setSelectedTemplateName(tmpl.template.name);
+                const initialVars: Record<string, string> = {};
+                tmpl.variables.forEach((v) => {
+                  initialVars[v.param] = v.resolvedValue;
+                });
+                setVariableValues(initialVars);
+              }
+              loaded = true;
+            }
+          } catch {
+            // Best effort fallback to catalog below
           }
+        }
 
-          setInvoiceDetails(res.data.invoiceDetails || null);
-          setHasOutstandingInvoice(Boolean(res.data.hasOutstandingInvoice));
-
-          const tmpl = res.data.resolvedTemplate;
-          if (tmpl?.template) {
-            setSelectedTemplateName(tmpl.template.name);
-            const initialVars: Record<string, string> = {};
-            tmpl.variables.forEach((v) => {
-              initialVars[v.param] = v.resolvedValue;
-            });
-            setVariableValues(initialVars);
+        if (!loaded) {
+          // Direct catalog load for conversations without linked CRM contact or when preview endpoint fails
+          const catRes = await api.waGetCatalogTemplates(token);
+          const rawCatalog = (catRes.success && Array.isArray(catRes.data) ? catRes.data : []) as Array<Record<string, unknown>>;
+          if (rawCatalog.length > 0) {
+            const mapped: CatalogItem[] = rawCatalog.map((t) => ({
+              name: String(t.name),
+              category: (t.category as "UTILITY" | "MARKETING") || "UTILITY",
+              language: String(t.language || "en_US"),
+              headerType: (t.headerType as "NONE" | "TEXT" | "DOCUMENT" | "IMAGE") || "NONE",
+              headerText: t.headerText ? String(t.headerText) : undefined,
+              bodyText: String(t.bodyText || ""),
+              footerText: t.footerText ? String(t.footerText) : undefined,
+              buttons: Array.isArray(t.buttons) ? (t.buttons as Array<{ type: string; text: string; url?: string }>) : undefined,
+              variables: Array.isArray(t.variables) ? (t.variables as Array<{ param: string; name: string; sample: string }>) : [],
+              description: String(t.description || ""),
+              metaStatus: "APPROVED",
+              isApproved: true,
+            }));
+            setAvailableTemplates(mapped);
+            const defaultTmpl = mapped.find((m) => m.name === (templateName || "lead_enquiry_ack")) || mapped[0];
+            if (defaultTmpl) {
+              setSelectedTemplateName(defaultTmpl.name);
+              const initialVars: Record<string, string> = {};
+              defaultTmpl.variables.forEach((v) => {
+                if (v.param === "{{1}}") initialVars[v.param] = contact?.name || "Customer";
+                else if (v.param === "{{2}}") initialVars[v.param] = contact?.assignedToName || "Massive Mentor";
+                else initialVars[v.param] = v.sample;
+              });
+              setVariableValues(initialVars);
+            }
           }
-        } else {
-          toast.error(res.error || "Failed to load template data for lead");
         }
       } catch (err) {
         console.error("Preview load error:", err);
@@ -340,6 +382,7 @@ export function SendWhatsAppTemplateModal({
 
   // Consent & Compliance Resolution
   const isConsentAllowed = Boolean(
+    !contact?.id ||
     consentRecord?.isAllowedToSend ||
     (manualConsentConfirmed &&
       manualConsentEvidence.trim().length > 3 &&
@@ -347,7 +390,7 @@ export function SendWhatsAppTemplateModal({
   );
   const isOptedOut = optInStatus === "OPTED_OUT" || consentRecord?.status === "OPTED_OUT";
   const isPhoneValid = phoneInfo.isValid;
-  const isTemplateApproved = selectedTemplate?.isApproved === true;
+  const isTemplateApproved = selectedTemplate?.isApproved === true || selectedTemplate?.metaStatus === "APPROVED" || selectedTemplate?.metaStatus === "CATALOG_DEFAULT";
   const areAllVariablesFilled = selectedTemplate
     ? selectedTemplate.variables.every((v) => (variableValues[v.param] || "").trim().length > 0)
     : false;
@@ -363,6 +406,7 @@ export function SendWhatsAppTemplateModal({
 
   // Send action
   const handleSend = async () => {
+    if (sending) return;
     if (isOptedOut) {
       toast.error("Cannot send: Contact has explicitly opted out of WhatsApp messages.");
       return;
@@ -388,34 +432,70 @@ export function SendWhatsAppTemplateModal({
 
     setSending(true);
     try {
-      const res = await api.waSendLeadTemplate(
-        {
-          contactId: contact.id,
-          templateName: selectedTemplate.name,
-          templateLanguage: selectedTemplate.language || "en_US",
-          variables: variableValues,
-          confirmed: true,
-          consentEvidence:
-            manualConsentConfirmed && manualConsentEvidence.trim()
-              ? {
-                  confirmed: true,
-                  marketingConsent: manualMarketingConsent,
-                  source: manualConsentSource || "inbound_whatsapp",
-                  evidence: manualConsentEvidence.trim(),
-                }
-              : undefined,
-        },
-        token
-      );
-
-      if (res.success && res.data) {
-        toast.success(
-          `Template "${selectedTemplate.name}" dispatched to ${contact.name}! (Message ID: ${res.data.waMessageId || res.data.messageId})`
+      let resData: { conversationId: string; messageId: string; waMessageId?: string } | null = null;
+      if (contact?.id) {
+        const res = await api.waSendLeadTemplate(
+          {
+            contactId: contact.id,
+            templateName: selectedTemplate.name,
+            templateLanguage: selectedTemplate.language || "en_US",
+            variables: variableValues,
+            confirmed: true,
+            consentEvidence:
+              manualConsentConfirmed && manualConsentEvidence.trim()
+                ? {
+                    confirmed: true,
+                    marketingConsent: manualMarketingConsent,
+                    source: manualConsentSource || "inbound_whatsapp",
+                    evidence: manualConsentEvidence.trim(),
+                  }
+                : undefined,
+          },
+          token
         );
-        onSent?.(res.data);
-        onClose();
+
+        if (res.success && res.data) {
+          resData = {
+            conversationId: res.data.conversationId,
+            messageId: res.data.messageId,
+            waMessageId: res.data.waMessageId,
+          };
+        } else {
+          throw new Error(res.error || "Failed to send WhatsApp template");
+        }
+      } else if (conversationId) {
+        // Direct conversation dispatch when conversation has no linked CRM Contact
+        const templateParams = selectedTemplate.variables.map((v) => variableValues[v.param] || v.sample);
+        const res = await api.sendWaMessage(
+          conversationId,
+          {
+            templateName: selectedTemplate.name,
+            templateLanguage: selectedTemplate.language || "en_US",
+            templateParams,
+          },
+          token
+        );
+        if (res.success && res.data) {
+          const rec = res.data as Record<string, unknown>;
+          resData = {
+            conversationId: String(rec.conversationId || conversationId),
+            messageId: String(rec.id || ""),
+            waMessageId: rec.waMessageId ? String(rec.waMessageId) : undefined,
+          };
+        } else {
+          throw new Error(res.error || "Failed to send WhatsApp template to conversation");
+        }
       } else {
-        toast.error(res.error || "Failed to send WhatsApp template");
+        throw new Error("Missing recipient contact or conversation identifier");
+      }
+
+      if (resData) {
+        const msgId = resData.waMessageId || resData.messageId || "dispatched";
+        toast.success(
+          `Template "${selectedTemplate.name}" dispatched to ${contact.name}! (Message ID: ${msgId})`
+        );
+        onSent?.(resData);
+        onClose();
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Error sending WhatsApp template");

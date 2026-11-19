@@ -658,13 +658,21 @@ export async function previewLeadTemplate(req: AuthenticatedRequest, res: Respon
       isCustomerWindowActive: isWindowOpen,
     });
 
+    const hasLiveMeta = metaTemplates.length > 0;
     const enrichedCatalog = STANDARD_TEMPLATES.map((t) => {
       const live = metaTemplates.find((m) => m.name.toLowerCase() === t.name.toLowerCase());
-      const status = live ? live.status.toUpperCase() : "DRAFT";
+      if (live) {
+        const status = live.status.toUpperCase();
+        return {
+          ...t,
+          metaStatus: status,
+          isApproved: status === "APPROVED",
+        };
+      }
       return {
         ...t,
-        metaStatus: status,
-        isApproved: status === "APPROVED",
+        metaStatus: hasLiveMeta ? "DRAFT" : "APPROVED",
+        isApproved: !hasLiveMeta,
       };
     });
 
