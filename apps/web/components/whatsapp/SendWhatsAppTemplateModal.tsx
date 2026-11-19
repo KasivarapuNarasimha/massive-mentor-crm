@@ -458,7 +458,7 @@ export function SendWhatsAppTemplateModal({
           resData = {
             conversationId: res.data.conversationId,
             messageId: res.data.messageId,
-            waMessageId: res.data.waMessageId,
+            waMessageId: res.data.waMessageId || undefined,
           };
         } else {
           throw new Error(res.error || "Failed to send WhatsApp template");

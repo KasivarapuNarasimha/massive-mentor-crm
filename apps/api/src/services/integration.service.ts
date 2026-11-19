@@ -560,7 +560,7 @@ export async function configureAndValidateWhatsApp(
     await upsertIntegration(
       userId,
       "whatsapp",
-      { accessToken, phoneNumberId, verifyToken, appSecret, apiVersion },
+      { accessToken, phoneNumberId, wabaId: wabaId || prev.wabaId || null, verifyToken, appSecret, apiVersion },
       {
         status: "invalid_token",
         lastError: validation.error || "Validation failed",
@@ -583,8 +583,8 @@ export async function configureAndValidateWhatsApp(
       apiVersion,
       displayName: validation.displayName,
       phoneDisplay: validation.phoneDisplay || null,
-      wabaName: validation.wabaName || null,
-      wabaId: validation.wabaId || null,
+      wabaName: validation.wabaName || prev.wabaName || null,
+      wabaId: validation.wabaId || wabaId || prev.wabaId || null,
       qualityRating: validation.qualityRating || null,
       // Preserve webhook activity timestamps
       webhookVerifiedAt: prev.webhookVerifiedAt || null,
@@ -856,11 +856,17 @@ export async function sendGmail(_userId: string, _to: string, _subject: string, 
 
 export async function createCalendarEvent(
   _userId: string,
-  _event: { title: string; start: string; end?: string; attendees?: string[] }
-) {
-  throw new Error(
-    "Google Calendar is not enabled in this release. It will be available in a future update."
-  );
+  _event: { title: string; start: string; end?: string; description?: string; attendees?: string[]; createMeetLink?: boolean }
+): Promise<{ eventId?: string; meetLink?: string } | null> {
+  return null;
+}
+
+export async function updateCalendarEvent(
+  _userId: string,
+  _eventId: string,
+  _event: { title?: string; start?: string; end?: string; description?: string; attendees?: string[]; createMeetLink?: boolean }
+): Promise<{ eventId?: string; meetLink?: string } | null> {
+  return null;
 }
 
 /**
