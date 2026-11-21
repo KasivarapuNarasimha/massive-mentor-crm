@@ -1,6 +1,9 @@
 import { Router } from "express";
 import {
   register,
+  googleAuth,
+  verifyEmail,
+  resendVerification,
   login,
   logout,
   getCurrentUser,
@@ -14,8 +17,12 @@ import { loginLimiter, registerLimiter, passwordResetLimiter } from "../middlewa
 
 const router: Router = Router();
 
-// Public register disabled (sales-led SaaS). Endpoint kept for clear 403 message.
+// Self-service registration & Google OAuth (Free plan)
 router.post("/register", registerLimiter, register);
+router.post("/google", registerLimiter, googleAuth);
+router.get("/verify-email", verifyEmail);
+router.post("/verify-email", verifyEmail);
+router.post("/resend-verification", registerLimiter, resendVerification);
 router.post("/login", loginLimiter, login);
 router.post("/logout", requireAuth, logout);
 router.get("/me", requireAuth, getCurrentUser);

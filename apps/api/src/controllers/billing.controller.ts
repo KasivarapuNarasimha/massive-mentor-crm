@@ -246,13 +246,14 @@ export async function validateCouponHandler(req: AuthenticatedRequest, res: Resp
     const plan = plans.find((p) => p.code === planCode);
     if (!plan) return res.status(400).json({ success: false, error: "Invalid plan" });
     const parsed = parsePlanCode(plan.code);
-    if (!parsed || parsed.tier === "enterprise") {
-      return res.status(400).json({ success: false, error: "Enterprise pricing is custom. Contact sales." });
+    if (!parsed || parsed.tier === "enterprise" || parsed.tier === "free") {
+      return res.status(400).json({ success: false, error: "Enterprise or free pricing is not payable through checkout." });
     }
+    const tier = parsed.tier as "starter" | "professional";
     const rawUsers = req.body?.userCount;
     const userCount =
       rawUsers == null || rawUsers === ""
-        ? defaultUserCount(parsed.tier)
+        ? defaultUserCount(tier)
         : Number(rawUsers);
     const quote = quoteSaasCharge({
       planCode: plan.code,

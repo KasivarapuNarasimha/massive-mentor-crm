@@ -93,6 +93,24 @@ export async function createBusinessUser(opts: {
 }) {
   const { businessId } = await assertCanManageUsers(opts.actorUserId);
 
+  // User seat limit enforcement (e.g. Free plan max 2 users)
+  const biz = await prisma.business.findUnique({
+    where: { id: businessId },
+    select: { plan: true, maxUsers: true },
+  });
+  const maxUsers = biz?.maxUsers || (biz?.plan === "free" ? 2 : 5);
+  const currentMembers = await prisma.businessMember.count({
+    where: { businessId },
+  });
+  if (currentMembers >= maxUsers) {
+    const limitErr = new Error(
+      `User limit reached (${currentMembers}/${maxUsers} users) for your ${biz?.plan || "current"} plan. Upgrade to invite more team members.`
+    );
+    (limitErr as unknown as Record<string, unknown>).code = "USER_LIMIT_REACHED";
+    (limitErr as unknown as Record<string, unknown>).statusCode = 403;
+    throw limitErr;
+  }
+
   const role = opts.role.trim();
   const allowed = await resolveAllowedRoles(businessId);
   if (!allowed.includes(role) && !ASSIGNABLE_ROLES.includes(role as AssignableRole)) {

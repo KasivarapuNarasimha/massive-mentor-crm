@@ -3,7 +3,13 @@
  * Mirrors product packaging — does not change Razorpay / subscription backend.
  */
 
-export type PlanTier = "trial" | "starter" | "professional" | "enterprise";
+export type PlanTier = "free" | "trial" | "starter" | "professional" | "enterprise";
+
+export const FREE_TIER_LIMITS = {
+  maxUsers: 2,
+  maxLeads: 500,
+  storageGb: 1,
+};
 
 export type FeatureKey =
   | "leads"
@@ -202,8 +208,23 @@ const ENTERPRISE_FEATURES: FeatureKey[] = [
   "white_label",
 ];
 
+export const FREE_FEATURES: FeatureKey[] = [
+  "leads",
+  "clients",
+  "deals",
+  "tasks",
+  "meetings",
+  "dashboard",
+  "reports",
+  "notes",
+  "team",
+  "profile",
+  "billing",
+];
+
 /** Trial evaluates Professional-tier product capabilities */
 const TIER_FEATURES: Record<PlanTier, FeatureKey[]> = {
+  free: FREE_FEATURES,
   trial: PROFESSIONAL_FEATURES,
   starter: STARTER_FEATURES,
   professional: PROFESSIONAL_FEATURES,
@@ -307,8 +328,9 @@ export const ROUTE_FEATURE: Record<string, FeatureKey> = {
 };
 
 const TIER_RANK: Record<PlanTier, number> = {
-  trial: 2, // same rank as professional for entitlement
+  free: 0,
   starter: 1,
+  trial: 2, // same rank as professional for entitlement
   professional: 2,
   enterprise: 3,
 };
@@ -317,12 +339,15 @@ export function resolvePlanTier(
   plan: string | null | undefined,
   isTrial?: boolean
 ): PlanTier {
-  if (isTrial || !plan || plan === "trial") return "trial";
+  if (isTrial) return "trial";
+  if (!plan) return "free";
   const p = plan.toLowerCase();
+  if (p === "free") return "free";
+  if (p === "trial") return "trial";
   if (p.includes("enterprise")) return "enterprise";
   if (p.includes("professional") || p.includes("pro_")) return "professional";
   if (p.includes("starter")) return "starter";
-  return "starter";
+  return "free";
 }
 
 export function tierMeetsMinimum(current: PlanTier, minimum: PlanTier): boolean {

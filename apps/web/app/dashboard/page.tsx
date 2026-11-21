@@ -8,6 +8,8 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { toast } from "sonner";
 import { PremiumDashboard } from "@/components/dashboard/PremiumDashboard";
 import { PageShell } from "@/components/ui/PageShell";
+import { ProductTour } from "@/components/onboarding/ProductTour";
+import { OnboardingChecklist } from "@/components/dashboard/OnboardingChecklist";
 
 /** Lazy: config-driven widgets + AI follow-up — not needed for first paint */
 const ConfigDashboard = lazy(() =>
@@ -108,8 +110,16 @@ export default function DashboardOverview() {
 
   return (
     <PageShell wide>
+      {/* Interactive Product Tour */}
+      <ProductTour />
+
+      {/* Getting Started Checklist */}
+      <OnboardingChecklist />
+
       {/* Premium first-impression dashboard */}
-      <PremiumDashboard />
+      <div data-tour="dashboard-overview">
+        <PremiumDashboard />
+      </div>
 
       {/* AI Follow-up (lazy) */}
       <section className="mt-8 sm:mt-10" aria-labelledby="followup-heading">

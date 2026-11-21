@@ -387,6 +387,29 @@ export async function createContact(userId: string, input: ContactInput | Record
   const name = (applied.core.name || parsed.name || "").trim();
   if (!name) throw new Error("Name is required");
 
+  // Free Plan lead quota enforcement (max 500 leads)
+  const contactType = parsed.type || "lead";
+  if (businessId && contactType === "lead") {
+    const biz = await prisma.business.findUnique({
+      where: { id: businessId },
+      select: { plan: true },
+    });
+    if (biz?.plan === "free") {
+      const FREE_LEAD_LIMIT = 500;
+      const currentLeads = await prisma.contact.count({
+        where: { businessId, type: "lead" },
+      });
+      if (currentLeads >= FREE_LEAD_LIMIT) {
+        const limitErr = new Error(
+          `Free plan limit reached (${currentLeads}/${FREE_LEAD_LIMIT} leads). Upgrade to Starter or Professional to add more leads.`
+        );
+        (limitErr as unknown as Record<string, unknown>).code = "LEAD_LIMIT_REACHED";
+        (limitErr as unknown as Record<string, unknown>).statusCode = 403;
+        throw limitErr;
+      }
+    }
+  }
+
   return prisma.contact.create({
     data: {
       userId,

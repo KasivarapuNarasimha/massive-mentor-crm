@@ -409,6 +409,76 @@ class ApiClient {
     });
   }
 
+  async authWithGoogle(body: { credential?: string; token?: string; email?: string; name?: string; googleId?: string }) {
+    return this.request<AuthResponse>("/auth/google", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+
+  async completeOnboarding(
+    data: {
+      businessName: string;
+      businessType: string;
+      ownerName?: string;
+      ownerPhone?: string;
+      country?: string;
+      website?: string;
+      businessSize?: string;
+      teamSize?: string;
+    },
+    token: string
+  ) {
+    return this.request<{ business: unknown; portal: unknown }>("/business/onboarding", {
+      method: "PUT",
+      body: JSON.stringify(data),
+      token,
+    });
+  }
+
+  async updateTourProgress(
+    data: { tourCompleted: boolean; currentStep?: number },
+    token: string
+  ) {
+    return this.request<{ tourCompleted: boolean; currentStep?: number }>("/business/tour-progress", {
+      method: "POST",
+      body: JSON.stringify(data),
+      token,
+    });
+  }
+
+  async getOnboardingChecklist(token: string) {
+    return this.get<{
+      items: Array<{
+        id: string;
+        label: string;
+        description: string;
+        completed: boolean;
+        href?: string;
+        action?: string;
+      }>;
+      completedCount: number;
+      totalCount: number;
+      progressPercent: number;
+      dismissed: boolean;
+      stats: {
+        leadCount: number;
+        maxLeads: number;
+        memberCount: number;
+        maxUsers: number;
+        plan: string;
+      };
+    }>("/business/checklist", token);
+  }
+
+  async dismissChecklist(token: string) {
+    return this.post<{ success: boolean }>("/business/checklist/dismiss", {}, token);
+  }
+
+  async reopenChecklist(token: string) {
+    return this.post<{ success: boolean }>("/business/checklist/reopen", {}, token);
+  }
+
   async getIndustryCatalog() {
     return this.get<{
       templates: Array<{ slug: string; name: string; description: string | null; category: string | null }>;
@@ -2939,6 +3009,10 @@ async waListTemplates(token?: string | null) {
       body: JSON.stringify(body),
       token,
     });
+  }
+
+  async getCurrentBusiness(token: string) {
+    return this.get<{ business: { id: string; name: string; templateSlug?: string; plan?: string } }>("/business/current", token);
   }
 
   /** Role portal: menus, actions, home, permissions (config-driven).

@@ -1,12 +1,16 @@
 import { Request, Response } from "express";
 import {
+  registerUser,
+  registerSchema,
+  authWithGoogle,
+  generateEmailVerificationToken,
+  verifyEmailVerificationToken,
   loginUser,
   getUserById,
   loginSchema,
   updateUserThemePreference,
   normalizeThemePreference,
 } from "../services/auth.service.js";
-// registerUser intentionally not imported — public signup is permanently disabled
 import { AuthenticatedRequest } from "../middleware/auth.js";
 import { ensureDefaultBusiness } from "../services/business.service.js";
 import {
@@ -21,16 +25,112 @@ import {
 import { SessionLimitError } from "../services/session.service.js";
 
 /**
- * Public self-registration is disabled for production SaaS sales model.
- * Customer workspaces are provisioned only by Super Admin after deal close.
+ * Public self-registration (Free plan, 2 users, 500 leads).
+ * Automatically provisions customer workspace with selected business type.
  */
-export async function register(_req: Request, res: Response) {
-  return res.status(403).json({
-    success: false,
-    error:
-      "Public registration is disabled. Contact Massive Mentor sales to start your CRM trial.",
-    code: "REGISTRATION_DISABLED",
-  });
+export async function register(req: Request, res: Response) {
+  try {
+    const parsed = registerSchema.safeParse(req.body);
+
+    if (!parsed.success) {
+      return res.status(400).json({
+        success: false,
+        error: parsed.error.errors[0]?.message || "Invalid input",
+      });
+    }
+
+    const result = await registerUser(parsed.data);
+
+    // Generate email verification token (safely attempt sending email)
+    try {
+      const vToken = generateEmailVerificationToken(result.user.email);
+      const { sendEmail } = await import("../services/email.service.js");
+      const { getAppUrl } = await import("../services/email/brand.js");
+      const verifyUrl = `${getAppUrl()}/verify-email?token=${encodeURIComponent(vToken)}`;
+      await sendEmail({
+        to: result.user.email,
+        subject: "Verify your email – Massive Mentor CRM",
+        html: `<p>Welcome to Massive Mentor CRM!</p><p>Please verify your email by clicking below:</p><p><a href="${verifyUrl}">${verifyUrl}</a></p>`,
+        text: `Welcome to Massive Mentor CRM! Verify your email: ${verifyUrl}`,
+      });
+    } catch (emailErr) {
+      console.warn("[auth] could not send verification email (non-blocking):", emailErr);
+    }
+
+    return res.status(201).json({
+      success: true,
+      data: result,
+    });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : "Registration failed";
+    const status = msg.toLowerCase().includes("already exists") ? 409 : 400;
+    return res.status(status).json({
+      success: false,
+      error: msg,
+    });
+  }
+}
+
+/** Continue with Google — OAuth registration / login */
+export async function googleAuth(req: Request, res: Response) {
+  try {
+    const result = await authWithGoogle(req.body || {});
+    return res.json({
+      success: true,
+      data: result,
+    });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : "Google authentication failed";
+    return res.status(400).json({
+      success: false,
+      error: msg,
+    });
+  }
+}
+
+/** Verify email token */
+export async function verifyEmail(req: Request, res: Response) {
+  try {
+    const token = typeof req.query.token === "string" ? req.query.token : req.body?.token;
+    if (!token || typeof token !== "string") {
+      return res.status(400).json({ success: false, error: "Verification token is required" });
+    }
+    const result = await verifyEmailVerificationToken(token);
+    return res.json({
+      success: true,
+      data: { message: "Email verified successfully", email: result.email },
+    });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : "Email verification failed";
+    return res.status(400).json({ success: false, error: msg });
+  }
+}
+
+/** Resend verification email */
+export async function resendVerification(req: Request, res: Response) {
+  try {
+    const email = (req.body?.email || "").trim().toLowerCase();
+    if (!email || !email.includes("@")) {
+      return res.status(400).json({ success: false, error: "Valid email address is required" });
+    }
+    const vToken = generateEmailVerificationToken(email);
+    const { sendEmail } = await import("../services/email.service.js");
+    const { getAppUrl } = await import("../services/email/brand.js");
+    const verifyUrl = `${getAppUrl()}/verify-email?token=${encodeURIComponent(vToken)}`;
+    await sendEmail({
+      to: email,
+      subject: "Verify your email – Massive Mentor CRM",
+      html: `<p>Please verify your email by clicking below:</p><p><a href="${verifyUrl}">${verifyUrl}</a></p>`,
+      text: `Verify your email: ${verifyUrl}`,
+    });
+    return res.json({
+      success: true,
+      data: { message: "Verification email sent" },
+    });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : "Failed to send verification email";
+    return res.status(400).json({ success: false, error: msg });
+  }
 }
 
 export async function login(req: Request, res: Response) {

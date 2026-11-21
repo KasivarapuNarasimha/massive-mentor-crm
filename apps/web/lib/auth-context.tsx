@@ -55,7 +55,14 @@ interface AuthContextType {
     password: string,
     name?: string,
     opts?: { businessName?: string; templateSlug?: string; industryLabel?: string }
-  ) => Promise<{ success: boolean; error?: string }>;
+  ) => Promise<{ success: boolean; isNewUser?: boolean; error?: string }>;
+  loginWithGoogle: (data: {
+    credential?: string;
+    token?: string;
+    email?: string;
+    name?: string;
+    googleId?: string;
+  }) => Promise<{ success: boolean; isNewUser?: boolean; error?: string }>;
   logout: (opts?: { redirect?: boolean }) => void;
   refreshUser: () => Promise<void>;
   /**
@@ -451,12 +458,45 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (p.success && p.data?.role) setRole(p.data.role);
         });
 
-        return { success: true };
+        return { success: true, isNewUser: Boolean(response.data.isNewUser) };
       }
 
       return {
         success: false,
         error: response.error || "Registration failed",
+      };
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const loginWithGoogle = async (googleData: {
+    credential?: string;
+    token?: string;
+    email?: string;
+    name?: string;
+    googleId?: string;
+  }): Promise<{ success: boolean; isNewUser?: boolean; error?: string }> => {
+    setIsLoading(true);
+    try {
+      const response = await api.authWithGoogle(googleData);
+      if (response.success && response.data) {
+        const { user: authedUser, token: authToken, isNewUser } = response.data;
+        void nativeSetItem(TOKEN_KEY, authToken);
+        void nativeSetItem(USER_KEY, JSON.stringify(authedUser));
+        setToken(authToken);
+        setUser(authedUser);
+        if (authedUser.role) setRole(authedUser.role);
+        api.getCurrentPortal(authToken).then((p) => {
+          if (p.success && p.data?.role) setRole(p.data.role);
+        });
+        return { success: true, isNewUser: Boolean(isNewUser) };
+      }
+      return { success: false, error: response.error || "Google authentication failed" };
+    } catch (err: unknown) {
+      return {
+        success: false,
+        error: err instanceof Error ? err.message : "Google authentication failed",
       };
     } finally {
       setIsLoading(false);
@@ -498,6 +538,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isAuthenticated,
         login,
         register,
+        loginWithGoogle,
         logout,
         refreshUser,
         establishSession,

@@ -1048,11 +1048,30 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
 
   const renderNavLink = (item: NavItem) => {
     const locked = isRouteLocked(item.href);
+    const tourAttr =
+      item.href === "/dashboard"
+        ? "nav-dashboard"
+        : item.href === "/dashboard/leads"
+        ? "nav-leads"
+        : item.href === "/dashboard/deals"
+        ? "nav-deals"
+        : item.href === "/dashboard/tasks"
+        ? "nav-tasks"
+        : item.href === "/dashboard/clients"
+        ? "nav-clients"
+        : item.href === "/dashboard/reports"
+        ? "nav-reports"
+        : item.href === "/dashboard/ai-sales"
+        ? "nav-ai-sales"
+        : item.href.startsWith("/dashboard/settings")
+        ? "nav-settings"
+        : undefined;
     return (
       <Link
         key={item.key || item.href}
         href={item.href}
         title={item.label}
+        data-tour={tourAttr}
         onClick={(e) => {
           onNavClick(e, item.href);
           if (!locked) setSidebarOpen(false);
@@ -1721,6 +1740,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
             height: `calc(100dvh - ${contentOffset})`,
           }}
           aria-label="Sidebar"
+          data-tour="sidebar"
         >
           <div className="h-full min-h-0 flex flex-col p-2.5 sm:p-3">
             <div className={`pt-0.5 pb-3 shrink-0 ${sidebarCollapsed ? "lg:px-0" : "px-0.5"}`}>

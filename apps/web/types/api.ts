@@ -28,6 +28,7 @@ export interface AuthResponse {
   sessionId?: string;
   mfaRequired?: boolean;
   portal?: string;
+  isNewUser?: boolean;
 }
 
 export interface AuthUserResponse {

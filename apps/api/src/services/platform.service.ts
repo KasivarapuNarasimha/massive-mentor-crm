@@ -84,6 +84,13 @@ export async function listBusinesses(opts: {
       suspendedReason: b.suspendedReason,
       createdAt: b.createdAt,
       owner: b.owner,
+      ownerName: b.owner?.name || null,
+      ownerEmail: b.owner?.email || b.billingEmail || null,
+      businessType: b.templateSlug || "generic",
+      signupMethod: ((b.settings as Record<string, unknown>)?.signupMethod as string) || "email",
+      lastActive: ((b.settings as Record<string, unknown>)?.lastActiveAt as string) || b.updatedAt.toISOString(),
+      onboardingCompleted: Boolean((b.settings as Record<string, unknown>)?.onboardingCompleted),
+      tourCompleted: Boolean((b.settings as Record<string, unknown>)?.tourCompleted),
       memberCount: b._count.members,
       contactCount: b._count.contacts,
     })),
@@ -1142,13 +1149,58 @@ export async function refreshUsageSnapshot(businessId: string) {
 }
 
 export async function platformAnalytics() {
-  const [businesses, active, suspended, trials, byPlan] = await Promise.all([
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const sevenDaysAgo = new Date(now.getTime() - 7 * 86400000);
+
+  const [
+    businesses,
+    active,
+    suspended,
+    trials,
+    freeCount,
+    paidCount,
+    signupsToday,
+    signupsThisWeek,
+    totalUsers,
+    byPlan,
+    byType,
+  ] = await Promise.all([
     prisma.business.count({ where: { isDemo: false, portalKind: "customer", status: { not: "deleted" } } }),
     prisma.business.count({ where: { isDemo: false, status: "active", portalKind: "customer" } }),
     prisma.business.count({ where: { isDemo: false, status: "suspended", portalKind: "customer" } }),
     prisma.business.count({ where: { isDemo: false, plan: "trial", portalKind: "customer", status: { not: "deleted" } } }),
+    prisma.business.count({ where: { isDemo: false, plan: "free", portalKind: "customer", status: { not: "deleted" } } }),
+    prisma.business.count({
+      where: {
+        isDemo: false,
+        plan: { in: ["starter", "professional", "enterprise"] },
+        portalKind: "customer",
+        status: { not: "deleted" },
+      },
+    }),
+    prisma.business.count({
+      where: {
+        isDemo: false,
+        portalKind: "customer",
+        createdAt: { gte: startOfToday },
+      },
+    }),
+    prisma.business.count({
+      where: {
+        isDemo: false,
+        portalKind: "customer",
+        createdAt: { gte: sevenDaysAgo },
+      },
+    }),
+    prisma.user.count({ where: { platformRole: "user" } }),
     prisma.business.groupBy({
       by: ["plan"],
+      where: { isDemo: false, portalKind: "customer", status: { not: "deleted" } },
+      _count: true,
+    }),
+    prisma.business.groupBy({
+      by: ["templateSlug"],
       where: { isDemo: false, portalKind: "customer", status: { not: "deleted" } },
       _count: true,
     }),
@@ -1156,15 +1208,23 @@ export async function platformAnalytics() {
 
   const openTickets = await prisma.supportTicket.count({ where: { status: { in: ["open", "in_progress"] } } });
   const unpaid = await prisma.platformInvoice.count({ where: { status: { in: ["open", "overdue"] } } });
+  const conversionRate = businesses > 0 ? Number(((paidCount / businesses) * 100).toFixed(1)) : 0;
 
   return {
     businesses,
     active,
     suspended,
     trials,
+    freeUsers: freeCount,
+    paidUsers: paidCount,
+    totalUsers,
+    signupsToday,
+    signupsThisWeek,
+    conversionRate,
     openTickets,
     unpaidInvoices: unpaid,
     byPlan: Object.fromEntries(byPlan.map((p) => [p.plan, p._count])),
+    byBusinessType: Object.fromEntries(byType.map((t) => [t.templateSlug || "generic", t._count])),
   };
 }
 

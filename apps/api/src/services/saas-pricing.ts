@@ -11,9 +11,18 @@ export const MIN_USERS = 1;
 export const MAX_USERS = 500;
 
 export const PER_USER_MONTHLY_INR = {
+  free: 0,
   starter: 300,
   professional: 600,
 } as const;
+
+export const FREE_PLAN_LIMITS = {
+  tier: "free" as const,
+  maxUsers: 2,
+  maxLeads: 500,
+  storageGb: 1,
+  priceInr: 0,
+};
 
 /**
  * Flat prices sold before per-user pricing. Existing subscriptions renew at
@@ -28,7 +37,7 @@ export const LEGACY_PLAN_PRICE_INR: Record<string, number> = {
   enterprise_annual: 0,
 };
 
-export type SaasTier = "starter" | "professional" | "enterprise";
+export type SaasTier = "free" | "starter" | "professional" | "enterprise";
 export type SaasCycle = "monthly" | "annual";
 export type SaasCheckoutPurpose = "checkout" | "upgrade" | "downgrade" | "renewal" | "retry";
 
@@ -68,17 +77,19 @@ export function roundInr(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
-export function defaultUserCount(tier: "starter" | "professional"): number {
+export function defaultUserCount(tier: SaasTier): number {
+  if (tier === "free") return 2;
   return tier === "professional" ? 10 : 3;
 }
 
 export function parsePlanCode(code: string): { tier: SaasTier; billingCycle: SaasCycle } | null {
-  const match = /^(starter|professional|enterprise)_(monthly|annual)$/.exec(code);
+  const match = /^(free|starter|professional|enterprise)_(monthly|annual)$/.exec(code);
   if (!match) return null;
   return { tier: match[1] as SaasTier, billingCycle: match[2] as SaasCycle };
 }
 
-export function perUserUnit(tier: "starter" | "professional", cycle: SaasCycle): number {
+export function perUserUnit(tier: SaasTier, cycle: SaasCycle): number {
+  if (tier === "free" || tier === "enterprise") return 0;
   const monthly = PER_USER_MONTHLY_INR[tier];
   return cycle === "annual" ? monthly * ANNUAL_MONTHS : monthly;
 }
