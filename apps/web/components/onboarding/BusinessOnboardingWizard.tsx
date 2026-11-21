@@ -120,6 +120,8 @@ export const BUSINESS_CATEGORIES: BusinessCategoryDef[] = [
   },
 ];
 
+const ONBOARDING_DRAFT_KEY = "massive_mentor_onboarding_draft_v1";
+
 export function BusinessOnboardingWizard() {
   const { user, token } = useAuth();
   const router = useRouter();
@@ -134,6 +136,47 @@ export function BusinessOnboardingWizard() {
   const [teamSize, setTeamSize] = useState("1-2");
   const [selectedCategoryKey, setSelectedCategoryKey] = useState("real_estate");
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Restore draft on mount if user refreshed or resumed
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const raw = localStorage.getItem(ONBOARDING_DRAFT_KEY);
+      if (raw) {
+        const draft = JSON.parse(raw);
+        if (typeof draft.step === "number" && draft.step >= 1 && draft.step <= 5) setStep(draft.step);
+        if (draft.businessName) setBusinessName(draft.businessName);
+        if (draft.ownerName) setOwnerName(draft.ownerName);
+        if (draft.ownerPhone) setOwnerPhone(draft.ownerPhone);
+        if (draft.country) setCountry(draft.country);
+        if (draft.website) setWebsite(draft.website);
+        if (draft.businessSize) setBusinessSize(draft.businessSize);
+        if (draft.teamSize) setTeamSize(draft.teamSize);
+        if (draft.selectedCategoryKey) setSelectedCategoryKey(draft.selectedCategoryKey);
+      }
+    } catch {}
+  }, []);
+
+  // Persist draft on changes
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      localStorage.setItem(
+        ONBOARDING_DRAFT_KEY,
+        JSON.stringify({
+          step,
+          businessName,
+          ownerName,
+          ownerPhone,
+          country,
+          website,
+          businessSize,
+          teamSize,
+          selectedCategoryKey,
+        })
+      );
+    } catch {}
+  }, [step, businessName, ownerName, ownerPhone, country, website, businessSize, teamSize, selectedCategoryKey]);
 
   useEffect(() => {
     if (user?.name && !ownerName) setOwnerName(user.name);
@@ -176,6 +219,9 @@ export function BusinessOnboardingWizard() {
       );
 
       if (res.success) {
+        if (typeof window !== "undefined") {
+          localStorage.removeItem(ONBOARDING_DRAFT_KEY);
+        }
         toast.success("Workspace configured successfully! Welcome aboard.");
         // Redirect to dashboard with tour trigger
         router.push("/dashboard?tour=start");
