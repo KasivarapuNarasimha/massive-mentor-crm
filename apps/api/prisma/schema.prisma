@@ -88,6 +88,7 @@ model User {
 
   /// Mobile push device tokens (Phase 3) — user-scoped; businessId is hint only
   devicePushTokens DevicePushToken[]
+  createdApiKeys   ApiKey[]
 }
 
 /// Active login sessions (one row per device/browser). JWT carries session id (sid).
@@ -370,6 +371,13 @@ model Business {
   purchaseReturnItems PurchaseReturnItem[]
   salesOrders         SalesOrder[]
   salesOrderItems     SalesOrderItem[]
+
+  /// Public API & AI Automation Integration Platform (Additive)
+  apiKeys              ApiKey[]
+  webhookEndpoints     WebhookEndpoint[]
+  webhookDeliveries    WebhookDelivery[]
+  automationExecutions AutomationExecution[]
+  apiUsageLogs         ApiUsageLog[]
 
   currentPlanId      String?
   currentPlan        SubscriptionPlan? @relation(fields: [currentPlanId], references: [id], onDelete: SetNull)
@@ -2559,3 +2567,114 @@ model SalesOrderItem {
   @@index([salesOrderId])
   @@index([businessId, productId])
 }
+
+// =====================================================
+// Public API & AI Automation Integration Platform
+// Additive models for Developer API Keys, Webhooks,
+// External Automation Executions, and Usage Logging.
+// =====================================================
+
+model ApiKey {
+  id              String    @id @default(cuid())
+  businessId      String
+  business        Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  name            String
+  keyPrefix       String    // mm_live_xxxx...
+  keyHash         String    @unique // SHA-256 hash of plaintext key
+  scopes          String[]  @default([])
+  status          String    @default("active") // active | revoked | expired
+  ipRestrictions  String[]  @default([])
+  expiresAt       DateTime?
+  lastUsedAt      DateTime?
+  createdByUserId String?
+  createdByUser   User?     @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  usageLogs       ApiUsageLog[]
+
+  @@index([businessId, status])
+  @@index([keyHash])
+}
+
+model WebhookEndpoint {
+  id           String    @id @default(cuid())
+  businessId   String
+  business     Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  url          String
+  secret       String    // Secret used for HMAC-SHA256 signature
+  events       String[]  // lead.created, ai.lead.scored, etc.
+  isActive     Boolean   @default(true)
+  failureCount Int       @default(0)
+  description  String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  deliveries   WebhookDelivery[]
+
+  @@index([businessId, isActive])
+}
+
+model WebhookDelivery {
+  id           String           @id @default(cuid())
+  endpointId   String
+  endpoint     WebhookEndpoint  @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+  businessId   String
+  business     Business         @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  event        String
+  payload      Json
+  statusCode   Int?
+  responseBody String?          @db.Text
+  durationMs   Int              @default(0)
+  status       String           @default("pending") // pending | success | failed | retrying
+  attempts     Int              @default(1)
+  nextRetryAt  DateTime?
+  error        String?          @db.Text
+  createdAt    DateTime         @default(now())
+
+  @@index([endpointId, createdAt])
+  @@index([businessId, status])
+}
+
+model AutomationExecution {
+  id             String    @id @default(cuid())
+  businessId     String
+  business       Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  automationId   String?
+  automationKey  String
+  triggerSource  String    @default("api") // api | webhook | manual | system
+  idempotencyKey String?
+  status         String    @default("queued") // queued | running | completed | failed
+  inputPayload   Json      @default("{}")
+  outputPayload  Json?
+  steps          Json      @default("[]")
+  durationMs     Int       @default(0)
+  error          String?   @db.Text
+  startedAt      DateTime  @default(now())
+  completedAt    DateTime?
+  createdAt      DateTime  @default(now())
+
+  @@unique([businessId, idempotencyKey])
+  @@index([businessId, status, createdAt])
+  @@index([automationKey])
+}
+
+model ApiUsageLog {
+  id         String    @id @default(cuid())
+  businessId String
+  business   Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  apiKeyId   String?
+  apiKey     ApiKey?   @relation(fields: [apiKeyId], references: [id], onDelete: SetNull)
+  endpoint   String
+  method     String
+  statusCode Int
+  durationMs Int       @default(0)
+  tokensUsed Int       @default(0)
+  ip         String?
+  userAgent  String?
+  createdAt  DateTime  @default(now())
+
+  @@index([businessId, createdAt])
+  @@index([apiKeyId, createdAt])
+}
+

@@ -178,6 +178,7 @@ export const NAV_HIERARCHY: NavMainModuleDef[] = [
         id: "settings-platform",
         label: "Platform",
         features: [
+          { id: "settings-developer", label: "Developer & API", href: "/dashboard/settings/developer" },
           { id: "settings-integrations", label: "Integrations", href: "/dashboard/integrations" },
           { id: "settings-backups", label: "Backups", href: "/dashboard/backups" },
         ],
