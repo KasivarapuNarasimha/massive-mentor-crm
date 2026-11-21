@@ -304,6 +304,7 @@ app.use("/api/automations", requireAuthMw, requireModuleFromPath, automationRout
 app.use("/api/integrations", requireAuthMw, requireModuleFromPath, integrationRoutes);
 app.use("/api/teams", requireAuthMw, requireModuleFromPath, teamRoutes);
 app.use("/api/reports", requireAuthMw, requireModuleFromPath, reportRoutes);
+app.use("/api/business", businessRoutes);
 app.use("/api/businesses", businessRoutes);
 app.use("/api/templates", templateRoutes);
 /** Custom Fields engine — definitions in BusinessConfig; auth on router */

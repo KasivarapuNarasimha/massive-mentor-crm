@@ -17,14 +17,33 @@ export async function getCurrentBusiness(req: AuthenticatedRequest, res: Respons
       return res.status(401).json({ success: false, error: "Not authenticated" });
     }
 
-    // Ensure tenant exists (idempotent) then return
+    // Ensure tenant exists (idempotent) then return full business details
     const business = await ensureDefaultBusiness(req.user.id);
+    const fullBiz = await prisma.business.findUnique({
+      where: { id: business.id },
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        status: true,
+        plan: true,
+        planStatus: true,
+        maxUsers: true,
+        isTrial: true,
+        templateSlug: true,
+        settings: true,
+        createdAt: true,
+      },
+    });
     const tenant = await resolveTenantContext(req.user.id);
 
     res.json({
       success: true,
       data: {
-        business,
+        business: {
+          ...business,
+          ...fullBiz,
+        },
         tenant: {
           businessId: tenant.businessId,
           businessRole: tenant.businessRole,
