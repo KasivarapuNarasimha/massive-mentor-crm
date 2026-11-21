@@ -1,4 +1,6 @@
 import crypto from "node:crypto";
+import net from "node:net";
+import dns from "node:dns/promises";
 import { prisma } from "../lib/prisma.js";
 
 export const WEBHOOK_EVENTS = [
@@ -17,10 +19,134 @@ export function generateWebhookSecret(): string {
   return `whsec_${crypto.randomBytes(24).toString("hex")}`;
 }
 
+export function isPrivateOrReservedIp(ip: string): boolean {
+  if (!ip) return true;
+  const normalized = ip.startsWith("::ffff:") ? ip.slice(7) : ip;
+
+  if (normalized === "127.0.0.1" || normalized === "::1" || normalized === "0.0.0.0" || normalized === "localhost") {
+    return true;
+  }
+
+  if (net.isIPv4(normalized)) {
+    const parts = normalized.split(".").map(Number);
+    const [b0, b1] = parts;
+    if (b0 === 127) return true; // Loopback
+    if (b0 === 10) return true;  // 10.0.0.0/8
+    if (b0 === 172 && b1 >= 16 && b1 <= 31) return true; // 172.16.0.0/12
+    if (b0 === 192 && b1 === 168) return true; // 192.168.0.0/16
+    if (b0 === 169 && b1 === 254) return true; // Link-local / Cloud metadata (169.254.169.254)
+    if (b0 === 0) return true;
+    if (b0 === 100 && b1 >= 64 && b1 <= 127) return true; // CGNAT
+  }
+
+  if (net.isIPv6(normalized)) {
+    const lower = normalized.toLowerCase();
+    if (lower === "::1" || lower === "::") return true;
+    if (lower.startsWith("fc") || lower.startsWith("fd") || lower.startsWith("fe80")) return true;
+  }
+
+  return false;
+}
+
+export async function validateWebhookUrl(urlStr: string, isProduction = process.env.NODE_ENV === "production"): Promise<void> {
+  let parsed: URL;
+  try {
+    parsed = new URL(urlStr);
+  } catch (err: any) {
+    throw new Error(`Invalid webhook URL: ${err.message}`);
+  }
+
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new Error("Webhook URL must use HTTP or HTTPS protocol.");
+  }
+
+  if (isProduction && parsed.protocol !== "https:") {
+    throw new Error("Production webhook destinations must use HTTPS.");
+  }
+
+  const hostname = parsed.hostname.toLowerCase();
+
+  // Block localhost and plain loopback/local domains
+  if (
+    hostname === "localhost" ||
+    hostname.endsWith(".localhost") ||
+    hostname.endsWith(".local") ||
+    hostname.endsWith(".internal") ||
+    hostname === "0.0.0.0"
+  ) {
+    throw new Error(`Webhook destination '${hostname}' is an internal/loopback address and is not permitted.`);
+  }
+
+  if (net.isIP(hostname)) {
+    if (isPrivateOrReservedIp(hostname)) {
+      throw new Error(`Webhook destination IP '${hostname}' is a private or reserved network address and is not permitted.`);
+    }
+  } else {
+    try {
+      const records = await dns.lookup(hostname, { all: true });
+      for (const record of records) {
+        if (isPrivateOrReservedIp(record.address)) {
+          throw new Error(`Webhook destination '${hostname}' resolves to private/internal IP '${record.address}' and is not permitted.`);
+        }
+      }
+    } catch (err: any) {
+      if (err.message && err.message.includes("private/internal IP")) throw err;
+      throw new Error(`Webhook destination hostname '${hostname}' could not be resolved via DNS.`);
+    }
+  }
+}
+
 export function computeWebhookSignature(payloadString: string, secret: string, timestamp: number): string {
   const hmac = crypto.createHmac("sha256", secret);
   hmac.update(`${timestamp}.${payloadString}`);
   return `t=${timestamp},v1=${hmac.digest("hex")}`;
+}
+
+export function verifyWebhookSignature(
+  payloadString: string,
+  signatureHeader: string,
+  secret: string,
+  toleranceSeconds = 300
+): { valid: boolean; reason?: string } {
+  if (!signatureHeader) return { valid: false, reason: "Missing signature header" };
+
+  const parts = signatureHeader.split(",");
+  let timestampStr: string | null = null;
+  let signatureHex: string | null = null;
+
+  for (const part of parts) {
+    const [k, v] = part.split("=");
+    if (k === "t") timestampStr = v;
+    if (k === "v1") signatureHex = v;
+  }
+
+  if (!timestampStr || !signatureHex) {
+    return { valid: false, reason: "Malformed signature header format" };
+  }
+
+  const timestamp = Number(timestampStr);
+  if (isNaN(timestamp)) {
+    return { valid: false, reason: "Invalid timestamp in signature" };
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  if (Math.abs(now - timestamp) > toleranceSeconds) {
+    return { valid: false, reason: "Signature timestamp expired (possible replay attack)" };
+  }
+
+  const expectedHmac = crypto.createHmac("sha256", secret).update(`${timestamp}.${payloadString}`).digest("hex");
+
+  try {
+    const a = Buffer.from(signatureHex, "utf8");
+    const b = Buffer.from(expectedHmac, "utf8");
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      return { valid: false, reason: "Signature mismatch" };
+    }
+  } catch {
+    return { valid: false, reason: "Cryptographic comparison failure" };
+  }
+
+  return { valid: true };
 }
 
 export interface CreateEndpointInput {
@@ -28,17 +154,13 @@ export interface CreateEndpointInput {
   url: string;
   events?: string[];
   description?: string;
+  skipDnsValidation?: boolean;
 }
 
 export async function createWebhookEndpoint(input: CreateEndpointInput) {
-  // Validate URL format
-  try {
-    const parsed = new URL(input.url);
-    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-      throw new Error("Webhook URL must use HTTP or HTTPS protocol");
-    }
-  } catch (err: any) {
-    throw new Error(`Invalid webhook URL: ${err.message}`);
+  // Validate URL format & enforce SSRF protection unless explicitly mock-testing
+  if (!input.skipDnsValidation) {
+    await validateWebhookUrl(input.url);
   }
 
   const secret = generateWebhookSecret();
@@ -63,6 +185,27 @@ export async function createWebhookEndpoint(input: CreateEndpointInput) {
       isActive: true,
       description: true,
       createdAt: true,
+    },
+  });
+}
+
+export async function rotateWebhookSecret(businessId: string, endpointId: string) {
+  const existing = await prisma.webhookEndpoint.findFirst({
+    where: { id: endpointId, businessId },
+  });
+  if (!existing) {
+    throw new Error("Webhook endpoint not found");
+  }
+
+  const newSecret = generateWebhookSecret();
+  return prisma.webhookEndpoint.update({
+    where: { id: endpointId },
+    data: { secret: newSecret },
+    select: {
+      id: true,
+      url: true,
+      secret: true,
+      updatedAt: true,
     },
   });
 }

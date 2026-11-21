@@ -210,6 +210,87 @@ export async function checkAiQuota(userId: string): Promise<{
   };
 }
 
+export async function checkBusinessAiQuota(businessId: string): Promise<{
+  allowed: boolean;
+  reason?: string;
+  usage: {
+    dayRequests: number;
+    monthRequests: number;
+    dayTokens: number;
+    monthCostUsd: number;
+  };
+  limits: AiQuotaLimits;
+}> {
+  const limits = await getAiQuotaLimits(businessId);
+  const day = dayKey();
+  const month = monthKey();
+
+  const [dayAgg, monthAgg] = await Promise.all([
+    prisma.aiUsageEvent.aggregate({
+      where: {
+        businessId,
+        dayKey: day,
+      },
+      _sum: { tokens: true },
+      _count: true,
+    }),
+    prisma.aiUsageEvent.aggregate({
+      where: {
+        businessId,
+        monthKey: month,
+      },
+      _sum: { tokens: true, costUsd: true },
+      _count: true,
+    }),
+  ]);
+
+  const dayRequests = dayAgg._count;
+  const monthRequests = monthAgg._count;
+  const dayTokens = dayAgg._sum.tokens || 0;
+  const monthCostUsd = Number(monthAgg._sum.costUsd || 0);
+
+  const usage = { dayRequests, monthRequests, dayTokens, monthCostUsd };
+
+  if (dayRequests >= limits.dailyRequests) {
+    return {
+      allowed: false,
+      reason: `Daily AI request limit (${limits.dailyRequests} requests/day) reached for this workspace.`,
+      usage,
+      limits,
+    };
+  }
+  if (monthRequests >= limits.monthlyRequests) {
+    return {
+      allowed: false,
+      reason: `Monthly AI action allowance reached for this workspace.`,
+      usage,
+      limits,
+    };
+  }
+  if (dayTokens >= limits.dailyTokens) {
+    return {
+      allowed: false,
+      reason: `Daily AI token limit (${limits.dailyTokens} tokens/day) reached for this workspace.`,
+      usage,
+      limits,
+    };
+  }
+  if (monthCostUsd >= limits.monthlyCostUsd) {
+    return {
+      allowed: false,
+      reason: `Monthly AI budget ceiling reached for this workspace.`,
+      usage,
+      limits,
+    };
+  }
+
+  return {
+    allowed: true,
+    usage,
+    limits,
+  };
+}
+
 export async function recordAiUsage(opts: {
   userId: string;
   businessId?: string | null;

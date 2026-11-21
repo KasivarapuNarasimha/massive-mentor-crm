@@ -51,6 +51,17 @@ router.post("/trigger", requireScope("automation.trigger") as any, async (req: A
       },
     });
   } catch (error: any) {
+    if (error.message?.includes("Unknown or unauthorized automationKey")) {
+      res.status(400).json({
+        error: {
+          code: "UNAUTHORIZED_AUTOMATION_KEY",
+          message: error.message,
+          status: 400,
+        },
+      });
+      return;
+    }
+
     res.status(500).json({
       error: {
         code: "AUTOMATION_TRIGGER_ERROR",

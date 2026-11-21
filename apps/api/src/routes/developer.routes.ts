@@ -14,6 +14,7 @@ import {
   deleteWebhookEndpoint,
   pingTestWebhookEndpoint,
   listWebhookDeliveries,
+  rotateWebhookSecret,
   WEBHOOK_EVENTS,
 } from "../services/webhook.service.js";
 import { prisma } from "../lib/prisma.js";
@@ -173,6 +174,19 @@ router.post("/webhooks/:id/test", async (req: AuthenticatedRequest, res) => {
     const epId = String(req.params.id);
     const result = await pingTestWebhookEndpoint(businessId, epId);
     res.json({ success: true, result });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post("/webhooks/:id/rotate-secret", async (req: AuthenticatedRequest, res) => {
+  try {
+    const businessId = await resolveBizId(req, res);
+    if (!businessId) return;
+
+    const epId = String(req.params.id);
+    const result = await rotateWebhookSecret(businessId, epId);
+    res.json({ success: true, endpoint: result });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
   }

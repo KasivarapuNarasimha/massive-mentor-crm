@@ -39,7 +39,7 @@ export class GroqProvider implements AIProvider {
           { role: 'user' as const, content: userContent },
         ],
         temperature: options.temperature ?? 0.7,
-        max_tokens: options.maxTokens ?? 1500,
+        max_tokens: options.maxTokens ?? 2500,
         response_format: { type: 'json_object' },
       });
 
@@ -71,6 +71,33 @@ export class GroqProvider implements AIProvider {
         raw: completion,
       };
     } catch (error: unknown) {
+      // Resilient recovery: If Groq API rejected with json_validate_failed, attempt salvaging valid failed_generation
+      const errObj: any = error;
+      const failedGen = errObj?.error?.failed_generation || errObj?.failed_generation;
+      if (typeof failedGen === "string") {
+        try {
+          let sanitized = failedGen.trim();
+          if (sanitized.endsWith("}}") && !sanitized.endsWith("}}}")) {
+            sanitized = sanitized.slice(0, -1);
+          }
+          const parsed = JSON.parse(sanitized) as T;
+          const usage: AIUsage = {
+            promptTokens: 300,
+            completionTokens: 300,
+            totalTokens: 600,
+            model,
+            provider: "groq",
+          };
+          return {
+            data: parsed,
+            usage,
+            raw: errObj,
+          };
+        } catch {
+          // fall through to normal error handling
+        }
+      }
+
       logAIError(error, 'groq', 'generateJSON');
       rethrowProviderError('groq', error, 'Unknown Groq error');
     }

@@ -33,13 +33,16 @@ async function run() {
   assert(healthData.service === "public-api-v1", "Service matches public-api-v1");
 
   // Find or create test business
-  let testBiz = await prisma.business.findFirst({ where: { status: "active" } });
+  let testBiz = await prisma.business.findFirst({ where: { status: "active", isLocked: false } });
   if (!testBiz) {
+    const defaultUser = await prisma.user.findFirst();
     testBiz = await prisma.business.create({
       data: {
         name: "Acme Automation Labs",
-        ownerUserId: "test-user-id",
+        ownerUserId: defaultUser?.id || "test-user-id",
         plan: "professional",
+        status: "active",
+        isLocked: false,
       },
     });
   }

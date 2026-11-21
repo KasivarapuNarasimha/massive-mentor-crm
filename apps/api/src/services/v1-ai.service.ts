@@ -1,6 +1,6 @@
 import { AIService } from "./ai.service.js";
 import { prisma } from "../lib/prisma.js";
-import { recordAiUsage } from "./ai-quota.service.js";
+import { recordAiUsage, checkBusinessAiQuota } from "./ai-quota.service.js";
 
 export interface LeadScoreInput {
   name?: string;
@@ -33,6 +33,23 @@ export async function scoreLeadWithAi(
   input: LeadScoreInput,
   businessId: string
 ): Promise<LeadScoreOutput> {
+  // Pre-execution quota and spend check (cost protection)
+  const quota = await checkBusinessAiQuota(businessId);
+  if (!quota.allowed) {
+    const err: any = new Error(quota.reason || "AI quota exceeded for this workspace.");
+    err.code = "AI_QUOTA_EXCEEDED";
+    err.statusCode = 429;
+    throw err;
+  }
+
+  // Payload abuse protection (bound input lengths)
+  const sanitizedName = String(input.name || "Unknown").slice(0, 200);
+  const sanitizedCompany = String(input.company || "Not specified").slice(0, 200);
+  const sanitizedEmail = String(input.email || "").slice(0, 255);
+  const sanitizedPhone = String(input.phone || "").slice(0, 50);
+  const sanitizedIndustry = String(input.industry || "").slice(0, 100);
+  const sanitizedNotes = String(input.notes || "").slice(0, 5000);
+
   const aiService = await AIService.create();
 
   const biz = await prisma.business.findUnique({
@@ -72,7 +89,7 @@ Return ONLY a valid JSON object matching this exact schema:
 }
 `.trim();
 
-  const response = await aiService.generateJSON<any>(prompt);
+  const response = await aiService.generateJSON<any>(prompt, { maxTokens: 2500 });
   const data = response.data || {};
 
   const score = typeof data.score === "number" ? Math.min(100, Math.max(0, Math.round(data.score))) : 50;
@@ -120,6 +137,15 @@ export async function generateContentWithAi(
   input: GenerateContentInput,
   businessId: string
 ) {
+  // Pre-execution quota and spend check (cost protection)
+  const quota = await checkBusinessAiQuota(businessId);
+  if (!quota.allowed) {
+    const err: any = new Error(quota.reason || "AI quota exceeded for this workspace.");
+    err.code = "AI_QUOTA_EXCEEDED";
+    err.statusCode = 429;
+    throw err;
+  }
+
   const aiService = await AIService.create();
 
   const biz = await prisma.business.findUnique({
@@ -130,28 +156,29 @@ export async function generateContentWithAi(
   const tone = input.tone || "professional";
   const language = input.language || "English";
   const type = input.type || "email";
+  const sanitizedContext = String(input.context || "Initial outreach and value pitch").slice(0, 5000);
 
   const prompt = `
-You are a top-tier copywriter and sales strategist for ${bizName}.
-Create high-converting ${type} content tailored to the parameters below.
+You are a concise top-tier copywriter and sales strategist for ${bizName}.
+Create high-converting, concise ${type} content (under 200 words) tailored to the parameters below.
 
 Parameters:
 - Content Type: ${type}
 - Tone: ${tone}
 - Language: ${language}
 - Target Audience: ${input.targetAudience || "Prospective customers & buyers"}
-- Strategic Context / Goal: ${input.context || "Initial outreach and value pitch"}
+- Strategic Context / Goal: ${sanitizedContext}
 - Lead / Opportunity Context: ${JSON.stringify(input.leadData || {})}
 
 Return ONLY a valid JSON object matching this exact schema:
 {
   "subject": <string, applicable for email or pitch headline, otherwise empty string>,
-  "content": <string, formatted markdown text for the body>,
+  "content": <string, formatted markdown text for the body under 200 words>,
   "callToAction": <string, clear recommended next step for recipient>
 }
 `.trim();
 
-  const response = await aiService.generateJSON<any>(prompt);
+  const response = await aiService.generateJSON<any>(prompt, { maxTokens: 2500 });
   const data = response.data || {};
   const tokensUsed = response.usage?.totalTokens || 300;
 
@@ -193,6 +220,15 @@ export async function qualifyLeadWithAi(
   input: QualifyLeadInput,
   businessId: string
 ) {
+  // Pre-execution quota and spend check (cost protection)
+  const quota = await checkBusinessAiQuota(businessId);
+  if (!quota.allowed) {
+    const err: any = new Error(quota.reason || "AI quota exceeded for this workspace.");
+    err.code = "AI_QUOTA_EXCEEDED";
+    err.statusCode = 429;
+    throw err;
+  }
+
   const aiService = await AIService.create();
 
   const prompt = `
@@ -204,9 +240,9 @@ ${JSON.stringify(input.lead, null, 2)}
 ADDITIONAL CRITERIA SIGNALS:
 ${JSON.stringify(input.criteria || {}, null, 2)}
 
-Return ONLY a valid JSON object:
+Return ONLY a single valid RFC 8259 JSON object with no markdown fences, no conversational text, and no curly braces inside text strings:
 {
-  "qualified": <boolean>,
+  "qualified": <true or false>,
   "qualityGrade": <"A+" | "A" | "B" | "C" | "D">,
   "bantScore": {
     "budget": <number 0-25>,
@@ -221,7 +257,7 @@ Return ONLY a valid JSON object:
 }
 `.trim();
 
-  const response = await aiService.generateJSON<any>(prompt);
+  const response = await aiService.generateJSON<any>(prompt, { maxTokens: 2500 });
   const data = response.data || {};
   const tokensUsed = response.usage?.totalTokens || 280;
 

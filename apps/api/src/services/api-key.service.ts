@@ -159,6 +159,8 @@ export async function authenticateKey(rawKey: string) {
           name: true,
           plan: true,
           status: true,
+          planStatus: true,
+          isLocked: true,
           settings: true,
         },
       },

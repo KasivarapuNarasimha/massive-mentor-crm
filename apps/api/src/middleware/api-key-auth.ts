@@ -75,17 +75,41 @@ export async function requireApiKey(
       }
     }
 
-    // Check if business has suspended API access
-    const settings = (keyRecord.business?.settings || {}) as Record<string, unknown>;
-    if (settings.apiSuspended === true) {
-      res.status(403).json({
-        error: {
-          code: "API_ACCESS_SUSPENDED",
-          message: "API access for this business workspace has been suspended by system administrator.",
-          status: 403,
-        },
-      });
-      return;
+    // Check if business has suspended API access or is locked
+    if (keyRecord.business) {
+      if (keyRecord.business.isLocked === true) {
+        res.status(403).json({
+          error: {
+            code: "BUSINESS_LOCKED",
+            message: "Workspace is locked. Public API access is disabled until unlocked by system administrator.",
+            status: 403,
+          },
+        });
+        return;
+      }
+
+      if (keyRecord.business.status === "suspended" || (keyRecord.business as any).planStatus === "suspended") {
+        res.status(403).json({
+          error: {
+            code: "BUSINESS_SUSPENDED",
+            message: "Workspace subscription is suspended. Public API access is disabled.",
+            status: 403,
+          },
+        });
+        return;
+      }
+
+      const settings = (keyRecord.business.settings || {}) as Record<string, unknown>;
+      if (settings.apiSuspended === true) {
+        res.status(403).json({
+          error: {
+            code: "API_ACCESS_SUSPENDED",
+            message: "API access for this business workspace has been suspended by system administrator.",
+            status: 403,
+          },
+        });
+        return;
+      }
     }
 
     req.apiKey = {

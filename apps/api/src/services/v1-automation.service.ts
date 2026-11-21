@@ -2,6 +2,17 @@ import { prisma } from "../lib/prisma.js";
 import { dispatchWebhookEvent } from "./webhook.service.js";
 import { scoreLeadWithAi } from "./v1-ai.service.js";
 
+export const ALLOWED_AUTOMATION_KEYS = [
+  "lead_scoring",
+  "lead_scoring_and_task",
+  "crm_task_creation",
+  "followup_reminder",
+  "lead_ingest",
+  "welcome_outreach",
+] as const;
+
+export type AllowedAutomationKey = (typeof ALLOWED_AUTOMATION_KEYS)[number];
+
 export interface TriggerAutomationInput {
   automationKey: string;
   idempotencyKey?: string;
@@ -13,6 +24,14 @@ export async function triggerAutomation(
   input: TriggerAutomationInput,
   businessId: string
 ) {
+  // Validate allowed automation key
+  const autoKey = (input.automationKey || "").trim().toLowerCase();
+  const isAllowed = ALLOWED_AUTOMATION_KEYS.some((k) => k === autoKey);
+  if (!isAllowed) {
+    throw new Error(
+      `Unknown or unauthorized automationKey '${input.automationKey}'. Allowed keys: ${ALLOWED_AUTOMATION_KEYS.join(", ")}`
+    );
+  }
   // Idempotency check: if provided, check if execution already exists
   if (input.idempotencyKey) {
     const existing = await prisma.automationExecution.findUnique({

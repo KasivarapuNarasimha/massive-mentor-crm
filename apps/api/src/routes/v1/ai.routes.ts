@@ -34,11 +34,12 @@ router.post("/lead-score", requireScope("ai.lead.score") as any, async (req: Api
       },
     });
   } catch (error: any) {
-    res.status(500).json({
+    const statusCode = error.statusCode || (error.code === "AI_QUOTA_EXCEEDED" ? 429 : 500);
+    res.status(statusCode).json({
       error: {
-        code: "AI_SCORING_ERROR",
+        code: error.code || "AI_SCORING_ERROR",
         message: error.message || "Failed to score lead with AI",
-        status: 500,
+        status: statusCode,
       },
     });
   }
@@ -76,11 +77,12 @@ router.post("/generate", requireScope("ai.generate") as any, async (req: ApiKeyR
       },
     });
   } catch (error: any) {
-    res.status(500).json({
+    const statusCode = error.statusCode || (error.code === "AI_QUOTA_EXCEEDED" ? 429 : 500);
+    res.status(statusCode).json({
       error: {
-        code: "AI_GENERATION_ERROR",
+        code: error.code || "AI_GENERATION_ERROR",
         message: error.message || "Failed to generate AI content",
-        status: 500,
+        status: statusCode,
       },
     });
   }
@@ -113,11 +115,12 @@ router.post("/qualify", requireScope("ai.lead.qualify") as any, async (req: ApiK
       },
     });
   } catch (error: any) {
-    res.status(500).json({
+    const statusCode = error.statusCode || (error.code === "AI_QUOTA_EXCEEDED" ? 429 : 500);
+    res.status(statusCode).json({
       error: {
-        code: "AI_QUALIFICATION_ERROR",
+        code: error.code || "AI_QUALIFICATION_ERROR",
         message: error.message || "Failed to qualify lead with AI",
-        status: 500,
+        status: statusCode,
       },
     });
   }
