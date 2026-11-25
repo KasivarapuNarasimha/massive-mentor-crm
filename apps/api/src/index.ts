@@ -272,6 +272,11 @@ import whatsappInboxRoutes from "./routes/whatsapp-inbox.routes.js";
 import customFieldsRoutes from "./routes/custom-fields.routes.js";
 import v1Routes from "./routes/v1/index.js";
 import developerRoutes from "./routes/developer.routes.js";
+// V2.0: AI Workforce, Telephony, Commercial Quotation Engine
+import agentRoutes from "./routes/agent.routes.js";
+import { mountCommercialRoutes } from "./routes/commercial.routes.js";
+import telephonyRoutes from "./routes/telephony.routes.js";
+import { agentWorker } from "./services/agent-runtime/queue.js";
 import { seedIndustryTemplates } from "./services/template.service.js";
 import { startBackupScheduler, stopBackupScheduler } from "./services/backup.service.js";
 import { apiGeneralLimiter } from "./middleware/rateLimiter.js";
@@ -347,6 +352,15 @@ app.post("/api/media/public/:token", mediaPublicShareFile);
 app.use("/api/media", requireAuthMw, requireModuleFromPath, mediaRoutes);
 app.use("/api/whatsapp", requireAuthMw, requireModuleFromPath, whatsappInboxRoutes);
 app.use("/api/developer", developerRoutes);
+
+// V2.0: AI Agents (auth gated, tenant-scoped)
+app.use("/api/agents", agentRoutes);
+
+// V2.0: Commercial Quotation Engine (mounts /api/quotations, /api/quotation-customer, /api/commercial/*)
+mountCommercialRoutes(app);
+
+// V2.0: Cloud Telephony Dialer (Smartflo & Multi-Provider) — auth-gated
+app.use("/api/telephony", telephonyRoutes);
 
 // Public API & AI Automation Gateway (/v1)
 app.use("/v1", v1Routes);
@@ -440,6 +454,11 @@ server = app.listen(PORT, () => {
     });
 
   startBackupScheduler();
+
+  // V2.0: Agent Worker — processes queued agent runs (non-blocking, 2s poll interval)
+  agentWorker.start(2000).catch((err: Error) => {
+    console.error("[agent-worker] Failed to start:", err.message);
+  });
 
   // Daily SaaS billing job — multi-instance safe via Postgres advisory lock
   const runBilling = async () => {

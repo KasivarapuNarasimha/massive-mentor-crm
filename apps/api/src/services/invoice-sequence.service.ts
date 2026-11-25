@@ -2,16 +2,20 @@
  * Atomic, globally unique invoice / platform invoice number generation.
  * Uses Postgres advisory locks + InvoiceSequence row upsert.
  */
+import { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
 
 /**
  * Next number for tenant finance invoices: INV-YYYY-00001 (unique per business).
  */
-export async function nextFinanceInvoiceNumber(businessId: string): Promise<string> {
+export async function nextFinanceInvoiceNumber(
+  businessId: string,
+  txClient?: Prisma.TransactionClient
+): Promise<string> {
   const year = new Date().getFullYear();
   const key = `finance:${businessId}:${year}`;
 
-  const seq = await prisma.$transaction(async (tx) => {
+  const run = async (tx: Prisma.TransactionClient) => {
     // Serialize concurrent generators for this key
     await tx.$executeRawUnsafe(
       `SELECT pg_advisory_xact_lock(hashtext($1::text))`,
@@ -27,7 +31,9 @@ export async function nextFinanceInvoiceNumber(businessId: string): Promise<stri
     return tx.invoiceSequence.create({
       data: { key, lastValue: 1, prefix: `INV-${year}-`, businessId },
     });
-  });
+  };
+
+  const seq = txClient ? await run(txClient) : await prisma.$transaction(run);
 
   return `${seq.prefix}${String(seq.lastValue).padStart(5, "0")}`;
 }

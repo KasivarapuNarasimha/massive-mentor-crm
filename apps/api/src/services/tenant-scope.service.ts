@@ -1,5 +1,7 @@
 import { prisma } from "../lib/prisma.js";
 import { getUserBusinessId } from "./field-engine.service.js";
+import { resolveStrictBusinessId } from "./strict-business-resolution.service.js";
+import { getStrictRequestContext } from "./strict-request-context.service.js";
 
 /** Roles that only see contacts assigned to them or created by them */
 const OWN_DATA_ONLY_ROLES = new Set([
@@ -30,6 +32,30 @@ const BUSINESS_WIDE_ROLES = new Set([
   "support",
   "viewer",
 ]);
+
+export type LeadWriteContext = {
+  userId: string;
+  businessId: string;
+  role: string;
+  permissions: unknown;
+};
+
+/** Mutation context: never borrow another business's role or permissions. */
+export async function resolveLeadWriteContext(userId: string): Promise<LeadWriteContext> {
+  const businessId = getStrictRequestContext(userId)?.businessId || await resolveStrictBusinessId(userId);
+  if (!businessId) throw new Error("Active workspace required");
+  const member = await prisma.businessMember.findFirst({
+    where: { businessId, userId },
+    include: {
+      user: { select: { isDisabled: true } },
+      business: { select: { status: true } },
+    },
+  });
+  if (!member || member.user.isDisabled || member.business.status !== "active") {
+    throw new Error("Active membership in the resolved workspace required");
+  }
+  return { userId, businessId, role: member.role.trim().toLowerCase(), permissions: member.permissions };
+}
 
 export type CrmScope = {
   businessId: string | null;
