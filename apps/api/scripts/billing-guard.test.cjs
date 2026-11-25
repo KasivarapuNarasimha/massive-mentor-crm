@@ -225,7 +225,8 @@ test("webhook and client acknowledgement check the amount before activation", ()
   const activateAt = capture.indexOf("activateSubscriptionFromPayment");
   assert.ok(decideAt > 0);
   assert.ok(activateAt > decideAt);
-  assert.match(webhook, /if \(existing\?\.processed\)/);
+  assert.match(webhook, /if \(row\?\.processed\b/);
+  assert.match(webhook, /pg_advisory_xact_lock/);
 
   const billing = fs.readFileSync(
     path.resolve(__dirname, "../src/services/saas-billing.service.ts"),
