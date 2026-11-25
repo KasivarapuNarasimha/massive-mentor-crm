@@ -73,7 +73,6 @@ export const NAV_HIERARCHY: NavMainModuleDef[] = [
           { id: "crm-team-chat", label: "Team Chat", href: "/dashboard/communication/chat" },
           { id: "crm-dialer", label: "Dialer", href: "/dashboard/dialer" },
           { id: "crm-media", label: "Media Library", href: "/dashboard/media" },
-          { id: "crm-integrations", label: "Integrations", href: "/dashboard/integrations" },
         ],
       },
       {
