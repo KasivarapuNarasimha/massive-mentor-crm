@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { toast } from "sonner";
 import { PasswordInput } from "@/components/ui/PasswordInput";
+import { API_BASE_URL } from "@/lib/api";
 
 type SessionConflict = NonNullable<
   Extract<LoginResult, { sessionLimit?: unknown }>["sessionLimit"]
@@ -17,11 +18,8 @@ export default function LoginPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [sessionConflict, setSessionConflict] = useState<SessionConflict | null>(null);
   const [isGoogleSubmitting, setIsGoogleSubmitting] = useState(false);
-  const [googlePromptOpen, setGooglePromptOpen] = useState(false);
-  const [googleMockEmail, setGoogleMockEmail] = useState("");
-  const [googleMockName, setGoogleMockName] = useState("");
 
-  const { login, loginWithGoogle, isAuthenticated } = useAuth();
+  const { login, isAuthenticated } = useAuth();
   const router = useRouter();
 
   useEffect(() => {
@@ -29,6 +27,18 @@ export default function LoginPage() {
       router.replace("/dashboard");
     }
   }, [isAuthenticated, router]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const oauthErr = params.get("oauth_error");
+    if (oauthErr) {
+      toast.error(oauthErr);
+      params.delete("oauth_error");
+      const next = params.toString();
+      window.history.replaceState({}, "", next ? `/login?${next}` : "/login");
+    }
+  }, []);
 
   const finishLogin = async () => {
     const home =
@@ -56,33 +66,10 @@ export default function LoginPage() {
     router.push(home);
   };
 
-  const handleGoogleAuth = async (googleEmail?: string, googleName?: string) => {
+  const handleGoogleAuth = () => {
     setIsGoogleSubmitting(true);
-    try {
-      const targetEmail = googleEmail || email || "user@example.com";
-      const targetName = googleName || "User";
-
-      const res = await loginWithGoogle({
-        email: targetEmail,
-        name: targetName,
-      });
-
-      if (res.success) {
-        toast.success("Signed in with Google!");
-        if (res.isNewUser) {
-          router.push("/onboarding");
-        } else {
-          await finishLogin();
-        }
-      } else {
-        toast.error(res.error || "Google authentication failed");
-      }
-    } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Google authentication failed");
-    } finally {
-      setIsGoogleSubmitting(false);
-      setGooglePromptOpen(false);
-    }
+    const origin = typeof window !== "undefined" ? window.location.origin : "http://localhost:3005";
+    window.location.href = `${API_BASE_URL}/auth/google/start?origin=${encodeURIComponent(origin)}`;
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -155,7 +142,7 @@ export default function LoginPage() {
           {/* Continue with Google */}
           <button
             type="button"
-            onClick={() => setGooglePromptOpen(true)}
+            onClick={handleGoogleAuth}
             disabled={isGoogleSubmitting}
             className="w-full min-h-10 px-4 py-2 border border-border rounded-md bg-card hover:bg-muted text-foreground text-[13px] font-medium flex items-center justify-center gap-2.5 transition-colors disabled:opacity-50"
           >
@@ -181,48 +168,8 @@ export default function LoginPage() {
                 />
               </svg>
             )}
-            <span>Continue with Google</span>
+            <span>{isGoogleSubmitting ? "Redirecting to Google..." : "Continue with Google"}</span>
           </button>
-
-          {/* Google Quick Modal */}
-          {googlePromptOpen && (
-            <div className="mt-3 p-3.5 rounded-lg border border-blue-500/20 bg-blue-50/50 dark:bg-blue-950/20 text-left space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-blue-700 dark:text-blue-300">
-                  Google Account Sign-In
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setGooglePromptOpen(false)}
-                  className="text-xs text-muted-foreground hover:text-foreground"
-                >
-                  ✕
-                </button>
-              </div>
-              <input
-                type="text"
-                placeholder="Your Name (e.g. John Doe)"
-                value={googleMockName}
-                onChange={(e) => setGoogleMockName(e.target.value)}
-                className="w-full text-xs px-2.5 py-1.5 rounded border border-border bg-white dark:bg-background text-foreground"
-              />
-              <input
-                type="email"
-                placeholder="Google Email (e.g. name@gmail.com)"
-                value={googleMockEmail}
-                onChange={(e) => setGoogleMockEmail(e.target.value)}
-                className="w-full text-xs px-2.5 py-1.5 rounded border border-border bg-white dark:bg-background text-foreground"
-              />
-              <button
-                type="button"
-                onClick={() => handleGoogleAuth(googleMockEmail, googleMockName)}
-                disabled={!googleMockEmail.includes("@")}
-                className="w-full min-h-8 px-3 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white font-medium text-xs disabled:opacity-50"
-              >
-                Sign In with Google
-              </button>
-            </div>
-          )}
 
           {/* Divider */}
           <div className="relative my-4 text-center">

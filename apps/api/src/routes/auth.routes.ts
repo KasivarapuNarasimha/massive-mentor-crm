@@ -2,6 +2,9 @@ import { Router } from "express";
 import {
   register,
   googleAuth,
+  googleOAuthStart,
+  googleOAuthCallback,
+  googleOAuthExchange,
   verifyEmail,
   resendVerification,
   login,
@@ -19,6 +22,9 @@ const router: Router = Router();
 
 // Self-service registration & Google OAuth (Free plan)
 router.post("/register", registerLimiter, register);
+router.get("/google/start", googleOAuthStart);
+router.get("/google/callback", googleOAuthCallback);
+router.post("/google/exchange", registerLimiter, googleOAuthExchange);
 router.post("/google", registerLimiter, googleAuth);
 router.get("/verify-email", verifyEmail);
 router.post("/verify-email", verifyEmail);

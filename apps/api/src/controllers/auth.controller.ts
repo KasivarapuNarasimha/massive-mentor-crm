@@ -71,6 +71,119 @@ export async function register(req: Request, res: Response) {
   }
 }
 
+import {
+  buildGoogleAuthorizeUrl,
+  consumeOAuthExchangeCode,
+  createOAuthExchangeCode,
+  exchangeGoogleCodeAndVerify,
+  getGoogleOAuthConfig,
+  resolveSafeFrontendOrigin,
+  verifyGoogleOAuthState,
+} from "../services/google-oauth.service.js";
+
+/** Start Google OAuth 2.0 Authorization Code flow */
+export async function googleOAuthStart(req: Request, res: Response) {
+  const frontendOrigin = resolveSafeFrontendOrigin(
+    typeof req.query.origin === "string" ? req.query.origin : req.get("origin")
+  );
+  try {
+    const { isConfigured, configuredRedirectUri } = getGoogleOAuthConfig();
+    if (!isConfigured) {
+      return res.redirect(
+        `${frontendOrigin}/login?oauth_error=${encodeURIComponent("Google OAuth is not configured on this server")}`
+      );
+    }
+    const host = req.get("host");
+    const runtimeCallback = host ? `${req.protocol}://${host}/api/auth/google/callback` : "";
+    let redirectUri = runtimeCallback;
+    if (configuredRedirectUri && host) {
+      try {
+        if (new URL(configuredRedirectUri).host === host) {
+          redirectUri = configuredRedirectUri;
+        }
+      } catch {
+        /* use runtimeCallback */
+      }
+    }
+    if (!redirectUri) {
+      redirectUri = configuredRedirectUri || "http://localhost:4005/api/auth/google/callback";
+    }
+    const authorizeUrl = buildGoogleAuthorizeUrl({
+      origin: frontendOrigin,
+      redirectUri,
+    });
+    return res.redirect(302, authorizeUrl);
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : "Failed to start Google sign-in";
+    return res.redirect(`${frontendOrigin}/login?oauth_error=${encodeURIComponent(msg)}`);
+  }
+}
+
+/** Handle Google OAuth 2.0 callback, verify identity, and redirect with short-lived single-use exchange code */
+export async function googleOAuthCallback(req: Request, res: Response) {
+  const oauthError = typeof req.query.error === "string" ? req.query.error : "";
+  const state = typeof req.query.state === "string" ? req.query.state : "";
+  const code = typeof req.query.code === "string" ? req.query.code : "";
+
+  let frontendOrigin = resolveSafeFrontendOrigin(null);
+  let redirectUri = "";
+  try {
+    if (!state) {
+      throw new Error("Missing OAuth state parameter");
+    }
+    const verifiedState = verifyGoogleOAuthState(state);
+    frontendOrigin = resolveSafeFrontendOrigin(verifiedState.origin);
+    redirectUri = verifiedState.redirectUri;
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : "Invalid OAuth state";
+    return res.redirect(`${frontendOrigin}/login?oauth_error=${encodeURIComponent(msg)}`);
+  }
+
+  if (oauthError) {
+    const desc =
+      typeof req.query.error_description === "string" && req.query.error_description
+        ? req.query.error_description
+        : oauthError === "access_denied"
+          ? "Google sign-in was cancelled"
+          : `Google sign-in failed (${oauthError})`;
+    return res.redirect(`${frontendOrigin}/login?oauth_error=${encodeURIComponent(desc)}`);
+  }
+
+  if (!code) {
+    return res.redirect(
+      `${frontendOrigin}/login?oauth_error=${encodeURIComponent("Missing Google authorization code")}`
+    );
+  }
+
+  try {
+    const verifiedIdentity = await exchangeGoogleCodeAndVerify({
+      code,
+      redirectUri,
+    });
+    const authResult = await authWithGoogle({ verifiedIdentity });
+    const exchangeCode = createOAuthExchangeCode(authResult);
+    return res.redirect(`${frontendOrigin}/auth/google/callback?code=${encodeURIComponent(exchangeCode)}`);
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : "Google authentication failed";
+    return res.redirect(`${frontendOrigin}/login?oauth_error=${encodeURIComponent(msg)}`);
+  }
+}
+
+/** Exchange short-lived single-use OAuth code for Massive Mentor JWT & user session */
+export async function googleOAuthExchange(req: Request, res: Response) {
+  try {
+    const code = typeof req.body?.code === "string" ? req.body.code.trim() : "";
+    if (!code) {
+      return res.status(400).json({ success: false, error: "Missing OAuth exchange code" });
+    }
+    const authResult = consumeOAuthExchangeCode(code);
+    return res.json({ success: true, data: authResult });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : "Invalid or expired OAuth exchange code";
+    return res.status(401).json({ success: false, error: msg });
+  }
+}
+
 /** Continue with Google — OAuth registration / login */
 export async function googleAuth(req: Request, res: Response) {
   try {

@@ -6,6 +6,7 @@ import { env } from "../config/env.js";
 import { ensureDefaultBusiness, createBusinessWithTemplate } from "./business.service.js";
 import { recordAudit } from "./audit.service.js";
 import { resolveOrCreateCustomerOwner } from "./customer-owner.service.js";
+import { verifyGoogleIdToken, type VerifiedGoogleIdentity } from "./google-oauth.service.js";
 import type { PortalAudience } from "../types/portal.js";
 
 export type { PortalAudience };
@@ -628,32 +629,30 @@ export function verifyToken(
 export type GoogleAuthInput = {
   credential?: string;
   token?: string;
-  email?: string;
-  name?: string;
-  googleId?: string;
+  verifiedIdentity?: VerifiedGoogleIdentity;
   picture?: string;
   businessName?: string;
   templateSlug?: string;
 };
 
 export async function authWithGoogle(input: GoogleAuthInput): Promise<AuthResponse> {
-  let email = input.email;
-  let name = input.name;
-  let googleId = input.googleId;
+  let email: string | undefined;
+  let name: string | undefined;
+  let googleId: string | undefined;
 
-  // If a JWT credential was supplied, attempt to parse Google ID token claims
-  const rawToken = input.credential || input.token;
-  if (rawToken && typeof rawToken === "string") {
-    try {
-      const decoded = jwt.decode(rawToken) as Record<string, unknown> | null;
-      if (decoded && typeof decoded === "object") {
-        if (typeof decoded.email === "string") email = decoded.email;
-        if (typeof decoded.name === "string") name = decoded.name;
-        if (typeof decoded.sub === "string") googleId = decoded.sub;
-      }
-    } catch {
-      // Fall through to input fields
+  if (input.verifiedIdentity) {
+    email = input.verifiedIdentity.email;
+    name = input.verifiedIdentity.name ?? undefined;
+    googleId = input.verifiedIdentity.googleId;
+  } else {
+    const rawToken = input.credential || input.token;
+    if (!rawToken || typeof rawToken !== "string") {
+      throw new Error("Verified Google authentication is required");
     }
+    const verified = await verifyGoogleIdToken(rawToken);
+    email = verified.email;
+    name = verified.name ?? undefined;
+    googleId = verified.googleId;
   }
 
   if (!email || !email.includes("@")) {
