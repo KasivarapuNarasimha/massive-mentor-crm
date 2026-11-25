@@ -49,6 +49,7 @@ export const NAV_HIERARCHY: NavMainModuleDef[] = [
           { id: "crm-leads", label: "Leads", href: "/dashboard/leads" },
           { id: "crm-assignments", label: "Assignments", href: "/dashboard/assignments" },
           { id: "crm-deals", label: "Deals", href: "/dashboard/deals" },
+          { id: "crm-quotations", label: "Quotations", href: "/dashboard/quotations" },
           { id: "crm-clients", label: "Clients", href: "/dashboard/clients" },
           { id: "crm-field-sales", label: "Field Sales", href: "/dashboard/field-sales" },
         ],
@@ -70,14 +71,19 @@ export const NAV_HIERARCHY: NavMainModuleDef[] = [
         features: [
           { id: "crm-whatsapp", label: "WhatsApp", href: "/dashboard/whatsapp" },
           { id: "crm-team-chat", label: "Team Chat", href: "/dashboard/communication/chat" },
+          { id: "crm-dialer", label: "Dialer", href: "/dashboard/dialer" },
           { id: "crm-media", label: "Media Library", href: "/dashboard/media" },
           { id: "crm-integrations", label: "Integrations", href: "/dashboard/integrations" },
         ],
       },
       {
         id: "crm-ai",
-        label: "AI",
+        label: "AI Workforce",
         features: [
+          { id: "crm-agents-hub", label: "Agents Hub", href: "/dashboard/agents" },
+          { id: "crm-agents-approvals", label: "Agent Approvals", href: "/dashboard/agents/approvals" },
+          { id: "crm-agents-runs", label: "Agent Runs", href: "/dashboard/agents/runs" },
+          { id: "crm-agents-workflows", label: "Agent Workflows", href: "/dashboard/agents/workflows" },
           { id: "crm-ai-sales", label: "AI Sales", href: "/dashboard/ai-sales" },
           { id: "crm-mentor", label: "AI Mentor", href: "/dashboard/mentor" },
         ],
@@ -93,6 +99,7 @@ export const NAV_HIERARCHY: NavMainModuleDef[] = [
         id: "crm-insights",
         label: "Insights",
         features: [
+          { id: "crm-revenue", label: "Revenue", href: "/dashboard/revenue" },
           { id: "crm-reports", label: "Reports", href: "/dashboard/reports" },
           { id: "crm-swot", label: "SWOT", href: "/dashboard/swot" },
           { id: "crm-roadmap", label: "Growth Roadmap", href: "/dashboard/roadmap" },

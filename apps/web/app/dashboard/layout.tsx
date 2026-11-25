@@ -9,6 +9,9 @@ import { PlanProvider } from "@/lib/plan-context";
 import { AiQuotaModalProvider } from "@/lib/ai-quota-modal-context";
 import { ModuleGate } from "@/components/permissions/ModuleGate";
 import { TeamChatProvider } from "@/components/team-chat/TeamChatProvider";
+import { TelephonyProvider } from "@/components/dialer/TelephonyContext";
+import { DialerFloatingWidget } from "@/components/dialer/DialerFloatingWidget";
+import { GlobalAiAssistant } from "@/components/ai/GlobalAiAssistant";
 import { api } from "@/lib/api";
 
 export default function DashboardLayout({
@@ -127,11 +130,15 @@ export default function DashboardLayout({
     <PortalProvider>
       <PlanProvider>
         <AiQuotaModalProvider>
-          <TeamChatProvider>
-            <DashboardShell>
-              <ModuleGate>{children}</ModuleGate>
-            </DashboardShell>
-          </TeamChatProvider>
+          <TelephonyProvider>
+            <TeamChatProvider>
+              <DashboardShell>
+                <ModuleGate>{children}</ModuleGate>
+                <GlobalAiAssistant />
+                <DialerFloatingWidget />
+              </DashboardShell>
+            </TeamChatProvider>
+          </TelephonyProvider>
         </AiQuotaModalProvider>
       </PlanProvider>
     </PortalProvider>

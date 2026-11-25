@@ -816,8 +816,8 @@ export default function IntegrationsPage() {
         });
         rzp.open();
       }
-    } catch (err: any) {
-      toast.error(err?.message || "Checkout failed to initialize");
+    } catch (err: unknown) {
+      toast.error((err instanceof Error ? err.message : undefined) || "Checkout failed to initialize");
       setCheckoutLoading(false);
     }
   };
@@ -1618,7 +1618,7 @@ export default function IntegrationsPage() {
                     </div>
                     <h3 className="text-sm font-semibold text-foreground">No Active Integration Subscriptions</h3>
                     <p className="text-xs text-muted-foreground max-w-md mx-auto">
-                      You haven't subscribed to any paid integrations yet. Browse the Marketplace to unlock automatic
+                      You haven&apos;t subscribed to any paid integrations yet. Browse the Marketplace to unlock automatic
                       social channels and messaging providers at ₹599/month.
                     </p>
                     <button

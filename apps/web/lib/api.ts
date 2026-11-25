@@ -1,4 +1,21 @@
 import { ApiResponse, AuthResponse, AuthUserResponse } from "@/types/api";
+import type {
+  AgentManifest,
+  AgentRunListItem,
+  AgentRunDetail,
+  AgentApprovalItem,
+  AgentBudgetStatus,
+  AgentRunTreeNode,
+  DelegateAgentRunParams,
+  AgentSpendAnalytics,
+  WorkflowNode,
+  WorkflowEdge,
+  AgentWorkflowDefinition,
+  WorkflowValidationResult,
+  LaunchWorkflowResponse,
+  AgentMessageContract,
+  OrchestrationTrace,
+} from "@/types/agent";
 
 /** Resolved at build/runtime — never hardcode in pages. */
 export const API_BASE_URL = (
@@ -3640,6 +3657,169 @@ async waListTemplates(token?: string | null) {
 
   async demoReset(token: string) {
     return this.post("/demo/reset", {}, token);
+  }
+
+  // —— Phase 2 Autonomous Agent Runtime ——
+  async listAgentManifests(token?: string | null) {
+    return this.get<{ agents: AgentManifest[] }>("/agents/manifests", token);
+  }
+
+  async createAgentRun(
+    body: {
+      agentType: string;
+      goal: string;
+      inputParams?: Record<string, unknown>;
+      maxBudgetInr?: number;
+      maxSteps?: number;
+      idempotencyKey?: string;
+    },
+    token?: string | null
+  ) {
+    return this.post<{ run: AgentRunListItem & { isExisting?: boolean } }>("/agents/runs", body, token);
+  }
+
+  async listAgentRuns(
+    params?: { status?: string; agentType?: string; page?: number; limit?: number },
+    token?: string | null
+  ) {
+    const sp = new URLSearchParams();
+    if (params?.status) sp.set("status", params.status);
+    if (params?.agentType) sp.set("agentType", params.agentType);
+    if (params?.page) sp.set("page", String(params.page));
+    if (params?.limit) sp.set("limit", String(params.limit));
+    const qs = sp.toString() ? `?${sp.toString()}` : "";
+    return this.get<{
+      runs: AgentRunListItem[];
+      pagination: { page: number; limit: number; total: number; totalPages: number };
+    }>(`/agents/runs${qs}`, token);
+  }
+
+  async getAgentRun(id: string, token?: string | null) {
+    return this.get<{ run: AgentRunDetail }>(`/agents/runs/${id}`, token);
+  }
+
+  async pauseAgentRun(id: string, token?: string | null) {
+    return this.post<{ message: string; run: unknown }>(`/agents/runs/${id}/pause`, {}, token);
+  }
+
+  async resumeAgentRun(id: string, token?: string | null) {
+    return this.post<{ message: string; run: unknown }>(`/agents/runs/${id}/resume`, {}, token);
+  }
+
+  async cancelAgentRun(id: string, reason?: string, token?: string | null) {
+    return this.post<{ message: string; run: unknown }>(`/agents/runs/${id}/cancel`, { reason }, token);
+  }
+
+  async retryAgentRun(id: string, token?: string | null) {
+    return this.post<{ message: string; run: unknown }>(`/agents/runs/${id}/retry`, {}, token);
+  }
+
+  async listAgentApprovals(params?: { status?: string }, token?: string | null) {
+    const qs = params?.status ? `?status=${encodeURIComponent(params.status)}` : "";
+    return this.get<{ approvals: AgentApprovalItem[] }>(`/agents/approvals${qs}`, token);
+  }
+
+  async respondAgentApproval(
+    id: string,
+    body: {
+      decision: "APPROVED" | "REJECTED";
+      rejectedReason?: string;
+      challengeNonce: string;
+    },
+    token?: string | null
+  ) {
+    return this.post<{ message: string; approval: AgentApprovalItem }>(`/agents/approvals/${id}/respond`, body, token);
+  }
+
+  async getAgentBudget(token?: string | null) {
+    return this.get<{ budget: AgentBudgetStatus }>("/agents/budget", token);
+  }
+
+  async updateAgentBudget(
+    body: { dailyLimitInr?: number; monthlyLimitInr?: number; autoApproveCeiling?: number },
+    token?: string | null
+  ) {
+    return this.request<{ message: string; policy: unknown }>("/agents/budget", {
+      method: "PUT",
+      body: JSON.stringify(body),
+      token: token ?? undefined,
+    });
+  }
+
+  async toggleAgentEmergencyStop(body: { paused: boolean; reason?: string }, token?: string | null) {
+    return this.post<{ message: string; isEmergencyStopActive: boolean }>("/agents/emergency-stop", body, token);
+  }
+
+  // —— Milestone D.1 Multi-Agent Delegation & Analytics API Methods ——
+
+  async getAgentRunTree(id: string, token?: string | null) {
+    return this.get<{ rootRun: AgentRunTreeNode }>(`/agents/runs/${id}/tree`, token);
+  }
+
+  async delegateAgentRun(id: string, body: DelegateAgentRunParams, token?: string | null) {
+    return this.post<{ message: string; childRun: AgentRunListItem }>(`/agents/runs/${id}/delegate`, body, token);
+  }
+
+  async getAgentSpendAnalytics(params?: { days?: number }, token?: string | null) {
+    const qs = params?.days ? `?days=${params.days}` : "";
+    return this.get<{ analytics: AgentSpendAnalytics }>(`/agents/analytics/spend${qs}`, token);
+  }
+
+  // —— Milestone D.4 Multi-Agent Collaboration Canvas & Orchestration Methods ——
+
+  async listAgentWorkflows(token?: string | null) {
+    return this.get<{ workflows: AgentWorkflowDefinition[] }>("/agents/workflows", token);
+  }
+
+  async validateAgentWorkflow(
+    body: { nodes: WorkflowNode[]; edges: WorkflowEdge[] },
+    token?: string | null
+  ) {
+    return this.post<{ result: WorkflowValidationResult }>("/agents/workflows/validate", body, token);
+  }
+
+  async saveAgentWorkflow(
+    body: { workflow: AgentWorkflowDefinition },
+    token?: string | null
+  ) {
+    return this.post<{ message: string; workflow: AgentWorkflowDefinition }>("/agents/workflows", body, token);
+  }
+
+  async deleteAgentWorkflow(id: string, token?: string | null) {
+    return this.delete<{ message: string }>(`/agents/workflows/${id}`, token);
+  }
+
+  async launchAgentWorkflow(
+    body: { workflowId?: string; workflow?: AgentWorkflowDefinition; idempotencyKey?: string },
+    token?: string | null
+  ) {
+    return this.post<LaunchWorkflowResponse>("/agents/workflows/launch", body, token);
+  }
+
+  // —— Milestone D.5 Autonomous Multi-Agent Orchestration Methods ——
+
+  async launchAutonomousOrchestration(
+    body: { goal: string; allocatedBudgetInr?: number; idempotencyKey?: string },
+    token?: string | null
+  ) {
+    return this.post<{ message: string; run: AgentRunDetail }>("/agents/orchestrate", body, token);
+  }
+
+  async propagateChildResult(
+    runId: string,
+    contract: AgentMessageContract,
+    token?: string | null
+  ) {
+    return this.post<{
+      message: string;
+      stageAdvanced: boolean;
+      workflowCompleted: boolean;
+      decision?: string;
+    }>(`/agents/runs/${runId}/child-result`, contract, token);
+  }
+
+  async getOrchestrationTrace(runId: string, token?: string | null) {
+    return this.get<{ trace: OrchestrationTrace }>(`/agents/runs/${runId}/orchestration`, token);
   }
 }
 
