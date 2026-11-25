@@ -7,6 +7,7 @@ import { useAuth } from "@/lib/auth-context";
 import { api, API_BASE_URL } from "@/lib/api";
 import type { AgentRunDetail, AgentStepItem, AgentApprovalItem, AgentRunTreeNode, OrchestrationTrace } from "@/types/agent";
 import { StepJsonInspector } from "@/components/agents/StepJsonInspector";
+import { AiFinalOutputCard } from "@/components/agents/AiFinalOutputCard";
 import { DelegatedRunsTree } from "@/components/agents/DelegatedRunsTree";
 import { OrchestrationProgressCard } from "@/components/agents/OrchestrationProgressCard";
 
@@ -794,21 +795,15 @@ export default function AgentLiveRunViewPage({
       />
 
       {/* Final Output Card */}
-      {run.status === "COMPLETED" && Boolean(run.outputResult) && (
-        <div className="rounded-2xl border border-emerald-500/30 bg-emerald-950/20 p-6 space-y-3">
-          <div className="flex items-center gap-2 text-emerald-400">
-            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-            </svg>
-            <h3 className="font-bold text-lg text-emerald-300">Agent Task Completed Successfully</h3>
-          </div>
-          <StepJsonInspector
-            label="Final Output"
-            data={run.outputResult}
-            variant="output"
-            initialExpanded={true}
-          />
-        </div>
+      {(run.status === "COMPLETED" || run.status === "FAILED") && Boolean(run.outputResult) && (
+        <AiFinalOutputCard
+          data={run.outputResult}
+          goal={run.goal}
+          agentType={run.agentType}
+          status={run.status}
+          failureReason={run.failureReason}
+          canViewTechnicalDetails={true}
+        />
       )}
 
       {/* Execution Trace Timeline */}
