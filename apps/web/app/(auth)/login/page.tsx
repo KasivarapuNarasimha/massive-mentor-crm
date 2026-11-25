@@ -18,6 +18,7 @@ export default function LoginPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [sessionConflict, setSessionConflict] = useState<SessionConflict | null>(null);
   const [isGoogleSubmitting, setIsGoogleSubmitting] = useState(false);
+  const [oauthError, setOauthError] = useState<string | null>(null);
 
   const { login, isAuthenticated } = useAuth();
   const router = useRouter();
@@ -33,6 +34,7 @@ export default function LoginPage() {
     const params = new URLSearchParams(window.location.search);
     const oauthErr = params.get("oauth_error");
     if (oauthErr) {
+      setOauthError(oauthErr);
       toast.error(oauthErr);
       params.delete("oauth_error");
       const next = params.toString();
@@ -139,6 +141,11 @@ export default function LoginPage() {
         </div>
 
         <div className="bg-white dark:bg-card border border-border rounded-lg p-5 sm:p-6 shadow-sm">
+          {oauthError && (
+            <div className="mb-3 p-3 rounded-md border border-rose-500/30 bg-rose-500/10 text-xs text-rose-700 dark:text-rose-300">
+              <span className="font-semibold">Google Sign-In failed:</span> {oauthError}
+            </div>
+          )}
           {/* Continue with Google */}
           <button
             type="button"

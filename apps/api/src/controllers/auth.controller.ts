@@ -165,6 +165,7 @@ export async function googleOAuthCallback(req: Request, res: Response) {
     return res.redirect(`${frontendOrigin}/auth/google/callback?code=${encodeURIComponent(exchangeCode)}`);
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : "Google authentication failed";
+    console.error("[oauth] googleOAuthCallback failed:", msg);
     return res.redirect(`${frontendOrigin}/login?oauth_error=${encodeURIComponent(msg)}`);
   }
 }

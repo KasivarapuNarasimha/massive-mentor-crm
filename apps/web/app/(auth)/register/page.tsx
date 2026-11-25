@@ -15,6 +15,7 @@ export default function RegisterPage() {
   const [password, setPassword] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isGoogleSubmitting, setIsGoogleSubmitting] = useState(false);
+  const [oauthError, setOauthError] = useState<string | null>(null);
 
   const { register, isAuthenticated } = useAuth();
   const router = useRouter();
@@ -30,6 +31,7 @@ export default function RegisterPage() {
     const params = new URLSearchParams(window.location.search);
     const oauthErr = params.get("oauth_error");
     if (oauthErr) {
+      setOauthError(oauthErr);
       toast.error(oauthErr);
       params.delete("oauth_error");
       const next = params.toString();
@@ -110,6 +112,11 @@ export default function RegisterPage() {
 
         {/* Card */}
         <div className="bg-card border border-border/80 shadow-xl shadow-black/5 dark:shadow-none rounded-2xl p-6 sm:p-8">
+          {oauthError && (
+            <div className="mb-4 p-3 rounded-xl border border-rose-500/30 bg-rose-500/10 text-xs text-rose-700 dark:text-rose-300">
+              <span className="font-semibold">Google Sign-In failed:</span> {oauthError}
+            </div>
+          )}
           {/* Google OAuth Button */}
           <button
             type="button"
