@@ -116,7 +116,7 @@ export const MODULE_CATALOG: Array<{
   },
   { key: "reports", label: "Reports", routePrefix: "/dashboard/reports", apiPrefixes: ["/api/reports"], category: "insights", sortOrder: 10 },
   { key: "ai_sales", label: "AI Sales", routePrefix: "/dashboard/ai-sales", apiPrefixes: ["/api/crm/ai", "/api/ai"], category: "ai", sortOrder: 11 },
-  { key: "mentor", label: "AI Mentor", routePrefix: "/dashboard/mentor", apiPrefixes: ["/api/mentor", "/api/ai"], category: "ai", sortOrder: 12 },
+  { key: "mentor", label: "AI Mentor", routePrefix: "/dashboard/mentor", apiPrefixes: ["/api/mentor", "/api/ai", "/api/agents"], category: "ai", sortOrder: 12 },
   { key: "marketing", label: "Market AI", routePrefix: "/dashboard/marketing", apiPrefixes: ["/api/marketing"], category: "ai", sortOrder: 13 },
   { key: "swot", label: "SWOT Analysis", routePrefix: "/dashboard/swot", apiPrefixes: ["/api/swot"], category: "strategy", sortOrder: 14 },
   { key: "roadmap", label: "Growth Roadmap", routePrefix: "/dashboard/roadmap", apiPrefixes: ["/api/roadmap"], category: "strategy", sortOrder: 15 },

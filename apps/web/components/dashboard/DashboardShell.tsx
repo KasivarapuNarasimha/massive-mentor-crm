@@ -1271,7 +1271,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       seen.add(item.href);
     }
     const canAiAutonomous =
-      !moduleKeys || moduleKeys.includes("mentor") || moduleKeys.includes("ai_sales");
+      !moduleKeys || moduleKeys.includes("mentor");
     if (canAiAutonomous) {
       for (const item of AI_AUTONOMOUS_ITEMS) {
         if (seen.has(item.href)) continue;

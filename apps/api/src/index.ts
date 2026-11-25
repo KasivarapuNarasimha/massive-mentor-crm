@@ -353,8 +353,8 @@ app.use("/api/media", requireAuthMw, requireModuleFromPath, mediaRoutes);
 app.use("/api/whatsapp", requireAuthMw, requireModuleFromPath, whatsappInboxRoutes);
 app.use("/api/developer", developerRoutes);
 
-// V2.0: AI Agents (auth gated, tenant-scoped)
-app.use("/api/agents", agentRoutes);
+// V2.0: AI Agents (auth + module permission gated, tenant-scoped)
+app.use("/api/agents", requireAuthMw, requireModuleFromPath, agentRoutes);
 
 // V2.0: Commercial Quotation Engine (mounts /api/quotations, /api/quotation-customer, /api/commercial/*)
 mountCommercialRoutes(app);

@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { api } from "@/lib/api";
 import { PageShell } from "@/components/ui/PageShell";
@@ -9,6 +10,7 @@ import { LiveExecutionMonitor } from "@/components/agents/LiveExecutionMonitor";
 import { SpendAnalyticsCard } from "@/components/agents/SpendAnalyticsCard";
 import { BudgetSettingsModal } from "@/components/agents/BudgetSettingsModal";
 import { EmergencyStopModal } from "@/components/agents/EmergencyStopModal";
+import { RunTreeModal } from "@/components/agents/RunTreeModal";
 import { toast } from "sonner";
 import type {
   AgentBudgetStatus,
@@ -46,6 +48,7 @@ const SECTION_META: Record<AiAutonomousSection, { title: string; subtitle: strin
 
 export function AiAutonomousSectionView({ section }: { section: AiAutonomousSection }) {
   const { token, isAuthenticated } = useAuth();
+  const router = useRouter();
   const meta = SECTION_META[section];
 
   const [manifests, setManifests] = useState<AgentManifest[]>([]);
@@ -56,6 +59,7 @@ export function AiAutonomousSectionView({ section }: { section: AiAutonomousSect
   const [budgetModalOpen, setBudgetModalOpen] = useState(false);
   const [emergencyModalOpen, setEmergencyModalOpen] = useState(false);
   const [emergencyLoading, setEmergencyLoading] = useState(false);
+  const [selectedRunTreeId, setSelectedRunTreeId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -123,27 +127,41 @@ export function AiAutonomousSectionView({ section }: { section: AiAutonomousSect
           </div>
         </div>
         {section === "activity" && (
-          <LiveExecutionMonitor
-            runs={runs}
-            loading={loading}
-            onRefresh={() => void load()}
-            onOpenRunTree={() => {}}
-            onPause={async (id) => {
-              if (!token) return;
-              await api.pauseAgentRun(id, token);
-              await load();
-            }}
-            onResume={async (id) => {
-              if (!token) return;
-              await api.resumeAgentRun(id, token);
-              await load();
-            }}
-            onCancel={async (id) => {
-              if (!token) return;
-              await api.cancelAgentRun(id, "Cancelled from Live Activity", token);
-              await load();
-            }}
-          />
+          <>
+            <LiveExecutionMonitor
+              runs={runs}
+              loading={loading}
+              onRefresh={() => void load()}
+              onOpenRunTree={(id) => {
+                if (id) setSelectedRunTreeId(id);
+              }}
+              onPause={async (id) => {
+                if (!token) return;
+                await api.pauseAgentRun(id, token);
+                await load();
+              }}
+              onResume={async (id) => {
+                if (!token) return;
+                await api.resumeAgentRun(id, token);
+                await load();
+              }}
+              onCancel={async (id) => {
+                if (!token) return;
+                await api.cancelAgentRun(id, "Cancelled from Live Activity", token);
+                await load();
+              }}
+            />
+            <RunTreeModal
+              open={Boolean(selectedRunTreeId)}
+              runId={selectedRunTreeId}
+              token={token}
+              onClose={() => setSelectedRunTreeId(null)}
+              onViewTrace={(id) => {
+                setSelectedRunTreeId(null);
+                if (id) router.push(`/dashboard/agents/runs/${id}`);
+              }}
+            />
+          </>
         )}
 
         {(section === "missions" || section === "history" || section === "communication") && (
@@ -197,7 +215,7 @@ export function AiAutonomousSectionView({ section }: { section: AiAutonomousSect
           </div>
         )}
 
-        {(section === "teams" || section === "tools" || section === "models") && (
+        {(section === "teams" || section === "tools") && (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             {manifests.length === 0 ? (
               <div className="col-span-full rounded-lg border border-neutral-200 bg-white p-8 text-center text-xs text-neutral-500">
@@ -228,6 +246,24 @@ export function AiAutonomousSectionView({ section }: { section: AiAutonomousSect
                 </div>
               ))
             )}
+          </div>
+        )}
+
+        {section === "models" && (
+          <div className="rounded-lg border border-neutral-200 bg-white p-6 space-y-2">
+            <h2 className="text-sm font-semibold text-neutral-900">AI Models &amp; Providers</h2>
+            <p className="text-xs text-neutral-600">
+              Runtime LLM provider selection and API credentials are managed server-side via environment configuration.
+              A live provider status and model-routing API endpoint is not yet available.
+            </p>
+            <div className="pt-2">
+              <Link
+                href="/dashboard/ai-autonomous/policies"
+                className="text-xs font-medium text-neutral-800 underline hover:text-neutral-900"
+              >
+                View Autonomy &amp; Budget Policies →
+              </Link>
+            </div>
           </div>
         )}
 
