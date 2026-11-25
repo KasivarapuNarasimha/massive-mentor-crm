@@ -1,4 +1,21 @@
 import { Response } from "express";
+import { messageToHttpStatus, errorMessage } from "../utils/http-status.js";
+
+function sendDealError(res: Response, error: unknown, fallback: string) {
+  const explicitStatus =
+    error && typeof error === "object" && "status" in error
+      ? Number((error as { status: unknown }).status)
+      : NaN;
+  const message = errorMessage(error, fallback);
+  const status =
+    Number.isFinite(explicitStatus) && explicitStatus >= 400 && explicitStatus < 600
+      ? explicitStatus
+      : messageToHttpStatus(message, { defaultStatus: 500 });
+  return res.status(status).json({
+    success: false,
+    error: status === 500 ? fallback : message,
+  });
+}
 import {
   getContacts,
   getContactById,
@@ -485,12 +502,7 @@ export async function dealHistoryHandler(req: AuthenticatedRequest, res: Respons
     res.json({ success: true, data });
   } catch (error: unknown) {
     console.error("Deal history error:", error);
-    const status =
-      error && typeof error === "object" && "status" in error
-        ? Number((error as { status: number }).status) || 500
-        : 500;
-    const message = error instanceof Error ? error.message : "Failed to load deal history";
-    res.status(status).json({ success: false, error: message });
+    return sendDealError(res, error, "Failed to load deal history");
   }
 }
 
@@ -734,13 +746,7 @@ export async function createDealHandler(req: AuthenticatedRequest, res: Response
     res.status(201).json({ success: true, data: { deal } });
   } catch (error: unknown) {
     console.error("Create deal error:", error);
-    const { messageToHttpStatus, errorMessage } = await import("../utils/http-status.js");
-    const message = errorMessage(error, "Failed to create deal");
-    const status = messageToHttpStatus(message, { defaultStatus: 500 });
-    res.status(status).json({
-      success: false,
-      error: status === 500 ? "Failed to create deal" : message,
-    });
+    return sendDealError(res, error, "Failed to create deal");
   }
 }
 
@@ -769,8 +775,7 @@ export async function updateDealHandler(req: AuthenticatedRequest, res: Response
     });
   } catch (error: unknown) {
     console.error("Update deal error:", error);
-    const message = error instanceof Error ? error.message : "Failed to update deal";
-    res.status(500).json({ success: false, error: message });
+    return sendDealError(res, error, "Failed to update deal");
   }
 }
 
@@ -785,9 +790,7 @@ export async function deleteDealHandler(req: AuthenticatedRequest, res: Response
     res.json({ success: true, data: { message: "Deal deleted" } });
   } catch (error: unknown) {
     console.error("Delete deal error:", error);
-    const message = error instanceof Error ? error.message : "Failed to delete deal";
-    const status = message.includes("not found") ? 404 : 500;
-    res.status(status).json({ success: false, error: message });
+    return sendDealError(res, error, "Failed to delete deal");
   }
 }
 
