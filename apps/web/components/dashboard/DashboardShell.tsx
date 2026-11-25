@@ -475,6 +475,37 @@ const ERP_DASHBOARD_ITEM: NavItem = {
   ),
 };
 
+const AI_AUTONOMOUS_ICON = (
+  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+    <path
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      strokeWidth={1.75}
+      d="M9.75 3.104v5.714a2.25 2.25 0 01-.659 1.591L5 14.5M9.75 3.104c-.251.023-.501.05-.75.082m.75-.082a24.301 24.301 0 014.5 0m0 0v5.714c0 .597.237 1.17.659 1.591L19.8 15.3M14.25 3.104c.251.023.501.05.75.082M19.8 15.3l-1.57.393A9.065 9.065 0 0112 15a9.065 9.065 0 00-6.23-.693L5 14.5"
+    />
+  </svg>
+);
+
+const AI_AUTONOMOUS_ITEMS: Array<NavItem & { moduleKey: string }> = [
+  { key: "ai:command", href: "/dashboard/ai-autonomous", label: "AI Command Center", moduleKey: "mentor", icon: AI_AUTONOMOUS_ICON },
+  { key: "ai:activity", href: "/dashboard/ai-autonomous/activity", label: "Live Activity", moduleKey: "mentor", icon: AI_AUTONOMOUS_ICON },
+  { key: "ai:missions", href: "/dashboard/ai-autonomous/missions", label: "Missions & Goals", moduleKey: "mentor", icon: AI_AUTONOMOUS_ICON },
+  { key: "ai:agents", href: "/dashboard/ai-autonomous/agents", label: "All Agents", moduleKey: "mentor", icon: AI_AUTONOMOUS_ICON },
+  { key: "ai:teams", href: "/dashboard/ai-autonomous/teams", label: "Agent Teams", moduleKey: "mentor", icon: AI_AUTONOMOUS_ICON },
+  { key: "ai:workflows", href: "/dashboard/ai-autonomous/workflows", label: "Workflows", moduleKey: "mentor", icon: AI_AUTONOMOUS_ICON },
+  { key: "ai:comms", href: "/dashboard/ai-autonomous/communication", label: "Agent Communication", moduleKey: "mentor", icon: AI_AUTONOMOUS_ICON },
+  { key: "ai:runs", href: "/dashboard/ai-autonomous/runs", label: "Tasks & Runs", moduleKey: "mentor", icon: AI_AUTONOMOUS_ICON },
+  { key: "ai:approvals", href: "/dashboard/ai-autonomous/approvals", label: "Approvals", moduleKey: "mentor", icon: AI_AUTONOMOUS_ICON },
+  { key: "ai:schedules", href: "/dashboard/ai-autonomous/schedules", label: "Schedules & Triggers", moduleKey: "mentor", icon: AI_AUTONOMOUS_ICON },
+  { key: "ai:analytics", href: "/dashboard/ai-autonomous/analytics", label: "Performance & Analytics", moduleKey: "mentor", icon: AI_AUTONOMOUS_ICON },
+  { key: "ai:budget", href: "/dashboard/ai-autonomous/budget", label: "AI Budget & Usage", moduleKey: "mentor", icon: AI_AUTONOMOUS_ICON },
+  { key: "ai:history", href: "/dashboard/ai-autonomous/history", label: "Execution History", moduleKey: "mentor", icon: AI_AUTONOMOUS_ICON },
+  { key: "ai:builder", href: "/dashboard/ai-autonomous/builder", label: "Agent Builder", moduleKey: "mentor", icon: AI_AUTONOMOUS_ICON },
+  { key: "ai:models", href: "/dashboard/ai-autonomous/models", label: "AI Models & Providers", moduleKey: "mentor", icon: AI_AUTONOMOUS_ICON },
+  { key: "ai:tools", href: "/dashboard/ai-autonomous/tools", label: "Tools & Integrations", moduleKey: "mentor", icon: AI_AUTONOMOUS_ICON },
+  { key: "ai:policies", href: "/dashboard/ai-autonomous/policies", label: "Autonomy & Policies", moduleKey: "mentor", icon: AI_AUTONOMOUS_ICON },
+];
+
 const ERP_PHASE2_ITEMS: Array<NavItem & { moduleKey: string }> = [
   {
     key: "erp:products",
@@ -1239,6 +1270,20 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       });
       seen.add(item.href);
     }
+    const canAiAutonomous =
+      !moduleKeys || moduleKeys.includes("mentor") || moduleKeys.includes("ai_sales");
+    if (canAiAutonomous) {
+      for (const item of AI_AUTONOMOUS_ITEMS) {
+        if (seen.has(item.href)) continue;
+        merged.push({
+          key: item.key,
+          href: item.href,
+          label: item.label,
+          icon: item.icon,
+        });
+        seen.add(item.href);
+      }
+    }
     return merged;
   })();
 
@@ -1358,6 +1403,9 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       (pathname || "").startsWith("/dashboard/finance") ||
       (pathname || "").startsWith("/dashboard/approvals");
     if (isErpActive && subId.startsWith("erp-")) {
+      return true;
+    }
+    if ((pathname || "").startsWith("/dashboard/ai-autonomous") && subId.startsWith("ai-")) {
       return true;
     }
     return subId === activeSubModuleId;
@@ -2115,6 +2163,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
               <nav className="space-y-1" aria-label="Main navigation">
                 {renderHierarchicalNav("crm")}
                 {renderHierarchicalNav("erp")}
+                {renderHierarchicalNav("ai-autonomous")}
                 {renderHierarchicalNav("settings")}
               </nav>
 

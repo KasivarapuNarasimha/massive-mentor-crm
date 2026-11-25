@@ -420,11 +420,11 @@ export function GlobalAiAssistant() {
                 type="button"
                 onClick={() => {
                   setOpen(false);
-                  router.push("/dashboard/agents");
+                  router.push("/dashboard/ai-autonomous");
                 }}
                 className="text-[11px] font-medium text-neutral-500 hover:text-neutral-800"
               >
-                Open Agents Hub
+                Open AI Command Center
               </button>
             </div>
           </div>

@@ -4,7 +4,7 @@
  * ABSENT product ideas are intentionally omitted.
  */
 
-export type NavMainKey = "crm" | "erp" | "settings";
+export type NavMainKey = "crm" | "erp" | "ai-autonomous" | "settings";
 
 export type NavFeatureDef = {
   id: string;
@@ -77,18 +77,6 @@ export const NAV_HIERARCHY: NavMainModuleDef[] = [
         ],
       },
       {
-        id: "crm-ai",
-        label: "AI Workforce",
-        features: [
-          { id: "crm-agents-hub", label: "Agents Hub", href: "/dashboard/agents" },
-          { id: "crm-agents-approvals", label: "Agent Approvals", href: "/dashboard/agents/approvals" },
-          { id: "crm-agents-runs", label: "Agent Runs", href: "/dashboard/agents/runs" },
-          { id: "crm-agents-workflows", label: "Agent Workflows", href: "/dashboard/agents/workflows" },
-          { id: "crm-ai-sales", label: "AI Sales", href: "/dashboard/ai-sales" },
-          { id: "crm-mentor", label: "AI Mentor", href: "/dashboard/mentor" },
-        ],
-      },
-      {
         id: "crm-marketing",
         label: "Marketing",
         features: [
@@ -147,6 +135,59 @@ export const NAV_HIERARCHY: NavMainModuleDef[] = [
         features: [
           { id: "erp-vendors", label: "Vendors", href: "/dashboard/erp/vendors" },
           { id: "erp-purchases", label: "Purchases", href: "/dashboard/erp/purchases" },
+        ],
+      },
+    ],
+  },
+  {
+    id: "ai-autonomous",
+    label: "AI Autonomous",
+    subModules: [
+      {
+        id: "ai-overview",
+        label: "Overview",
+        features: [
+          { id: "ai-command-center", label: "AI Command Center", href: "/dashboard/ai-autonomous" },
+          { id: "ai-live-activity", label: "Live Activity", href: "/dashboard/ai-autonomous/activity" },
+          { id: "ai-missions", label: "Missions & Goals", href: "/dashboard/ai-autonomous/missions" },
+        ],
+      },
+      {
+        id: "ai-workforce",
+        label: "AI Workforce",
+        features: [
+          { id: "ai-all-agents", label: "All Agents", href: "/dashboard/ai-autonomous/agents" },
+          { id: "ai-agent-teams", label: "Agent Teams", href: "/dashboard/ai-autonomous/teams" },
+          { id: "ai-workflows", label: "Workflows", href: "/dashboard/ai-autonomous/workflows" },
+          { id: "ai-communication", label: "Agent Communication", href: "/dashboard/ai-autonomous/communication" },
+        ],
+      },
+      {
+        id: "ai-execution",
+        label: "Execution",
+        features: [
+          { id: "ai-runs", label: "Tasks & Runs", href: "/dashboard/ai-autonomous/runs" },
+          { id: "ai-approvals", label: "Approvals", href: "/dashboard/ai-autonomous/approvals" },
+          { id: "ai-schedules", label: "Schedules & Triggers", href: "/dashboard/ai-autonomous/schedules" },
+        ],
+      },
+      {
+        id: "ai-intelligence",
+        label: "Intelligence",
+        features: [
+          { id: "ai-analytics", label: "Performance & Analytics", href: "/dashboard/ai-autonomous/analytics" },
+          { id: "ai-budget", label: "AI Budget & Usage", href: "/dashboard/ai-autonomous/budget" },
+          { id: "ai-history", label: "Execution History", href: "/dashboard/ai-autonomous/history" },
+        ],
+      },
+      {
+        id: "ai-configuration",
+        label: "Configuration",
+        features: [
+          { id: "ai-builder", label: "Agent Builder", href: "/dashboard/ai-autonomous/builder" },
+          { id: "ai-models", label: "AI Models & Providers", href: "/dashboard/ai-autonomous/models" },
+          { id: "ai-tools", label: "Tools & Integrations", href: "/dashboard/ai-autonomous/tools" },
+          { id: "ai-policies", label: "Autonomy & Policies", href: "/dashboard/ai-autonomous/policies" },
         ],
       },
     ],
