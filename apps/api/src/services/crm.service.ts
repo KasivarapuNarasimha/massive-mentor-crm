@@ -387,25 +387,40 @@ export async function createContact(userId: string, input: ContactInput | Record
   const name = (applied.core.name || parsed.name || "").trim();
   if (!name) throw new Error("Name is required");
 
-  // Free Plan lead quota enforcement (max 500 leads)
+  // Free Plan quota enforcement (max 100 leads, max 100 contacts)
   const contactType = parsed.type || "lead";
-  if (businessId && contactType === "lead") {
+  if (businessId) {
     const biz = await prisma.business.findUnique({
       where: { id: businessId },
       select: { plan: true },
     });
     if (biz?.plan === "free") {
-      const FREE_LEAD_LIMIT = 500;
-      const currentLeads = await prisma.contact.count({
-        where: { businessId, type: "lead" },
-      });
-      if (currentLeads >= FREE_LEAD_LIMIT) {
-        const limitErr = new Error(
-          `Free plan limit reached (${currentLeads}/${FREE_LEAD_LIMIT} leads). Upgrade to Starter or Professional to add more leads.`
-        );
-        (limitErr as unknown as Record<string, unknown>).code = "LEAD_LIMIT_REACHED";
-        (limitErr as unknown as Record<string, unknown>).statusCode = 403;
-        throw limitErr;
+      if (contactType === "lead") {
+        const FREE_LEAD_LIMIT = 100;
+        const currentLeads = await prisma.contact.count({
+          where: { businessId, type: "lead" },
+        });
+        if (currentLeads >= FREE_LEAD_LIMIT) {
+          const limitErr = new Error(
+            `Free plan limit reached (${currentLeads}/${FREE_LEAD_LIMIT} leads). Upgrade to Starter or Professional to add more leads.`
+          );
+          (limitErr as unknown as Record<string, unknown>).code = "LEAD_LIMIT_REACHED";
+          (limitErr as unknown as Record<string, unknown>).statusCode = 403;
+          throw limitErr;
+        }
+      } else {
+        const FREE_CONTACT_LIMIT = 100;
+        const currentContacts = await prisma.contact.count({
+          where: { businessId, type: { not: "lead" } },
+        });
+        if (currentContacts >= FREE_CONTACT_LIMIT) {
+          const limitErr = new Error(
+            `Free plan limit reached (${currentContacts}/${FREE_CONTACT_LIMIT} contacts). Upgrade to Starter or Professional to add more contacts.`
+          );
+          (limitErr as unknown as Record<string, unknown>).code = "CONTACT_LIMIT_REACHED";
+          (limitErr as unknown as Record<string, unknown>).statusCode = 403;
+          throw limitErr;
+        }
       }
     }
   }
@@ -1793,6 +1808,18 @@ export async function updateDeal(userId: string, id: string, input: Partial<Deal
 
   const parsed = dealSchema.partial().parse(input);
 
+  // Validate contact is in-tenant before linking (prevent cross-tenant IDOR)
+  if (parsed.contactId) {
+    const scope = await buildCrmScope(userId);
+    const contact = await prisma.contact.findFirst({
+      where: andTenant(scope.where, {
+        id: parsed.contactId,
+        deletedAt: null,
+      }) as never,
+    });
+    if (!contact) throw new Error("Contact not found or not accessible");
+  }
+
   // Normalize to unified Lead/Deal vocabulary (legacy closed_won → won, lead → new, …)
   const { normalizeStatusKey } = await import("../lib/lead-statuses.js");
   const rawStage = parsed.stage ?? existing.stage;
@@ -2008,6 +2035,53 @@ export async function createTask(userId: string, input: TaskInput) {
   // Follow-up tasks to be written to a different workspace than the list scope.
   const businessId = await getUserBusinessId(userId);
 
+  // Validate related contact belongs to caller's tenant
+  if (parsed.contactId) {
+    const scope = await buildCrmScope(userId);
+    const contact = await prisma.contact.findFirst({
+      where: andTenant(scope.where, { id: parsed.contactId, deletedAt: null }) as never,
+    });
+    if (!contact) throw new Error("Contact not found or not accessible");
+  }
+
+  // Validate related deal belongs to caller's tenant
+  if (parsed.dealId) {
+    const { where: tenant } = await buildOwnedTenantScope(userId);
+    const deal = await prisma.deal.findFirst({
+      where: andTenant(tenant, { id: parsed.dealId }) as never,
+    });
+    if (!deal) throw new Error("Deal not found or not accessible");
+  }
+
+  // Free Plan monthly task limit enforcement (max 50 tasks/mo)
+  if (businessId) {
+    const biz = await prisma.business.findUnique({
+      where: { id: businessId },
+      select: { plan: true },
+    });
+    if (biz?.plan === "free") {
+      const FREE_TASK_MONTHLY_LIMIT = 50;
+      const startOfMonth = new Date();
+      startOfMonth.setDate(1);
+      startOfMonth.setHours(0, 0, 0, 0);
+
+      const currentTasksThisMonth = await prisma.task.count({
+        where: {
+          businessId,
+          createdAt: { gte: startOfMonth },
+        },
+      });
+      if (currentTasksThisMonth >= FREE_TASK_MONTHLY_LIMIT) {
+        const limitErr = new Error(
+          `Free plan limit reached (${currentTasksThisMonth}/${FREE_TASK_MONTHLY_LIMIT} tasks this month). Upgrade to Starter or Professional to create more tasks.`
+        );
+        (limitErr as unknown as Record<string, unknown>).code = "TASK_LIMIT_REACHED";
+        (limitErr as unknown as Record<string, unknown>).statusCode = 403;
+        throw limitErr;
+      }
+    }
+  }
+
   const { resolveCustomFieldsWrite } = await import("./custom-fields.service.js");
   const customFieldsBag = await resolveCustomFieldsWrite(
     userId,
@@ -2051,6 +2125,24 @@ export async function updateTask(userId: string, id: string, input: Partial<Task
   if (!existing) throw new Error("Task not found");
 
   const parsed = taskSchema.partial().parse(input);
+
+  // Validate related contact belongs to caller's tenant
+  if (parsed.contactId) {
+    const scope = await buildCrmScope(userId);
+    const contact = await prisma.contact.findFirst({
+      where: andTenant(scope.where, { id: parsed.contactId, deletedAt: null }) as never,
+    });
+    if (!contact) throw new Error("Contact not found or not accessible");
+  }
+
+  // Validate related deal belongs to caller's tenant
+  if (parsed.dealId) {
+    const deal = await prisma.deal.findFirst({
+      where: andTenant(tenant, { id: parsed.dealId }) as never,
+    });
+    if (!deal) throw new Error("Deal not found or not accessible");
+  }
+
   const { resolveCustomFieldsWrite } = await import("./custom-fields.service.js");
   const nextCustom =
     parsed.customFields !== undefined
@@ -2153,6 +2245,24 @@ export async function createMeeting(userId: string, input: MeetingInput) {
   // Align with getMeetings / buildOwnedEntityScope (same as createTask).
   const businessId = await getUserBusinessId(userId);
 
+  // Validate related contact belongs to caller's tenant
+  if (parsed.contactId) {
+    const scope = await buildCrmScope(userId);
+    const contact = await prisma.contact.findFirst({
+      where: andTenant(scope.where, { id: parsed.contactId, deletedAt: null }) as never,
+    });
+    if (!contact) throw new Error("Contact not found or not accessible");
+  }
+
+  // Validate related deal belongs to caller's tenant
+  if (parsed.dealId) {
+    const { where: tenant } = await buildOwnedTenantScope(userId);
+    const deal = await prisma.deal.findFirst({
+      where: andTenant(tenant, { id: parsed.dealId }) as never,
+    });
+    if (!deal) throw new Error("Deal not found or not accessible");
+  }
+
   const { resolveCustomFieldsWrite } = await import("./custom-fields.service.js");
   const customFieldsBag = await resolveCustomFieldsWrite(
     userId,
@@ -2196,6 +2306,24 @@ export async function updateMeeting(userId: string, id: string, input: Partial<M
   if (!existing) throw new Error("Meeting not found");
 
   const parsed = meetingSchema.partial().parse(input);
+
+  // Validate related contact belongs to caller's tenant
+  if (parsed.contactId) {
+    const scope = await buildCrmScope(userId);
+    const contact = await prisma.contact.findFirst({
+      where: andTenant(scope.where, { id: parsed.contactId, deletedAt: null }) as never,
+    });
+    if (!contact) throw new Error("Contact not found or not accessible");
+  }
+
+  // Validate related deal belongs to caller's tenant
+  if (parsed.dealId) {
+    const deal = await prisma.deal.findFirst({
+      where: andTenant(tenant, { id: parsed.dealId }) as never,
+    });
+    if (!deal) throw new Error("Deal not found or not accessible");
+  }
+
   const { resolveCustomFieldsWrite } = await import("./custom-fields.service.js");
   const nextCustom =
     parsed.customFields !== undefined
@@ -2281,7 +2409,7 @@ async function assertNoteEntityAccess(
     if (!row) throw new Error("Meeting not found or not accessible");
     return;
   }
-  // Unknown entity types: still require ownership of any existing notes pattern
+  throw new Error(`Unsupported note entity type: ${entityType}`);
 }
 
 export async function getNotes(userId: string, entityType: string, entityId: string) {
@@ -2348,11 +2476,22 @@ export async function updateNote(userId: string, id: string, input: Partial<Note
 
   const parsed = noteSchema.partial().parse(input);
 
+  const nextEntityType = parsed.entityType ?? existing.entityType;
+  const nextEntityId = parsed.entityId ?? existing.entityId;
+
+  // When entityId or entityType changes, validate ownership against authenticated tenant scope
+  if (
+    (parsed.entityId !== undefined && parsed.entityId !== existing.entityId) ||
+    (parsed.entityType !== undefined && parsed.entityType !== existing.entityType)
+  ) {
+    await assertNoteEntityAccess(userId, nextEntityType, nextEntityId);
+  }
+
   const note = await prisma.note.update({
     where: { id },
     data: {
-      entityType: parsed.entityType ?? existing.entityType,
-      entityId: parsed.entityId ?? existing.entityId,
+      entityType: nextEntityType,
+      entityId: nextEntityId,
       content: parsed.content ?? existing.content,
     },
   });
@@ -2416,25 +2555,85 @@ export type DocumentListFilters = {
   sortDir?: "asc" | "desc";
 };
 
-export async function getDocuments(userId: string, filters?: DocumentListFilters) {
-  // Documents are user-owned; SE only sees own docs
+const ALLOWED_DOCUMENT_ENTITY_TYPES = new Set([
+  "contact",
+  "lead",
+  "client",
+  "deal",
+  "task",
+  "meeting",
+]);
+
+export async function assertDocumentEntityAccess(
+  businessId: string,
+  entityType?: string | null,
+  entityId?: string | null
+): Promise<void> {
+  if (!entityType && !entityId) return;
+  if (!entityType || !entityId) {
+    throw new Error("Both entityType and entityId are required when attaching an entity");
+  }
+
+  const type = String(entityType).toLowerCase().trim();
+  if (!ALLOWED_DOCUMENT_ENTITY_TYPES.has(type)) {
+    throw new Error(`Invalid entity type: ${entityType}`);
+  }
+
+  if (type === "contact" || type === "lead" || type === "client") {
+    const row = await prisma.contact.findFirst({
+      where: { id: entityId, businessId, deletedAt: null },
+      select: { id: true },
+    });
+    if (!row) throw new Error("Referenced entity not found or access denied");
+    return;
+  }
+
+  if (type === "deal") {
+    const row = await prisma.deal.findFirst({
+      where: { id: entityId, businessId },
+      select: { id: true },
+    });
+    if (!row) throw new Error("Referenced entity not found or access denied");
+    return;
+  }
+
+  if (type === "task") {
+    const row = await prisma.task.findFirst({
+      where: { id: entityId, businessId },
+      select: { id: true },
+    });
+    if (!row) throw new Error("Referenced entity not found or access denied");
+    return;
+  }
+
+  if (type === "meeting") {
+    const row = await prisma.meeting.findFirst({
+      where: { id: entityId, businessId },
+      select: { id: true },
+    });
+    if (!row) throw new Error("Referenced entity not found or access denied");
+    return;
+  }
+
+  throw new Error("Referenced entity not found or access denied");
+}
+
+export async function getDocuments(
+  userId: string,
+  businessId: string,
+  filters?: DocumentListFilters
+) {
+  if (!businessId) {
+    throw new Error("Workspace context required for documents");
+  }
+
   const scope = await buildOwnedEntityScope(userId);
-  // Document model has no businessId — filter by userId when ownDataOnly
-  const baseWhere = scope.ownDataOnly
-    ? { userId }
-    : {
-        // business-wide: all docs owned by members of business (via userId list)
-        userId: scope.businessId
-          ? {
-              in: (
-                await prisma.businessMember.findMany({
-                  where: { businessId: scope.businessId },
-                  select: { userId: true },
-                })
-              ).map((m) => m.userId),
-            }
-          : userId,
-      };
+  // Strict tenant scoping: documents must belong to the active business
+  // Sales executives and ownDataOnly roles only see their own documents within this business
+  const baseWhere: Record<string, unknown> = {
+    businessId,
+    ...(scope.ownDataOnly ? { userId } : {}),
+  };
 
   const extra: Record<string, unknown> = {};
   if (filters?.entityType) extra.entityType = filters.entityType;
@@ -2442,7 +2641,7 @@ export async function getDocuments(userId: string, filters?: DocumentListFilters
   if (filters?.search) {
     extra.title = { contains: filters.search, mode: "insensitive" };
   }
-  const where = andTenant(baseWhere as Record<string, unknown>, extra) as never;
+  const where = andTenant(baseWhere, extra) as never;
   const page = filters?.page && filters.page > 0 ? filters.page : 1;
   const pageSize = filters?.pageSize ? Math.min(200, Math.max(1, filters.pageSize)) : 25;
   const { skip, take } = skipTake(page, pageSize);
@@ -2459,12 +2658,25 @@ export async function getDocuments(userId: string, filters?: DocumentListFilters
   return paginated(items, total, page, pageSize);
 }
 
-export async function createDocument(userId: string, input: DocumentInput) {
+export async function createDocument(
+  userId: string,
+  businessId: string,
+  input: DocumentInput
+) {
+  if (!businessId) {
+    throw new Error("Workspace context required for document creation");
+  }
+
   const parsed = documentSchema.parse(input);
+
+  if (parsed.entityType || parsed.entityId) {
+    await assertDocumentEntityAccess(businessId, parsed.entityType, parsed.entityId);
+  }
 
   return prisma.document.create({
     data: {
       userId,
+      businessId,
       entityType: parsed.entityType || null,
       entityId: parsed.entityId || null,
       title: parsed.title,
@@ -2474,11 +2686,33 @@ export async function createDocument(userId: string, input: DocumentInput) {
   });
 }
 
-export async function updateDocument(userId: string, id: string, input: Partial<DocumentInput>) {
-  const existing = await prisma.document.findFirst({ where: { id, userId } });
+export async function updateDocument(
+  userId: string,
+  businessId: string,
+  id: string,
+  input: Partial<DocumentInput>
+) {
+  if (!businessId) {
+    throw new Error("Workspace context required for document update");
+  }
+
+  const scope = await buildOwnedEntityScope(userId);
+  const existing = await prisma.document.findFirst({
+    where: {
+      id,
+      businessId,
+      ...(scope.ownDataOnly ? { userId } : {}),
+    },
+  });
   if (!existing) throw new Error("Document not found");
 
   const parsed = documentSchema.partial().parse(input);
+
+  const nextType = parsed.entityType !== undefined ? parsed.entityType : existing.entityType;
+  const nextId = parsed.entityId !== undefined ? parsed.entityId : existing.entityId;
+  if (nextType || nextId) {
+    await assertDocumentEntityAccess(businessId, nextType, nextId);
+  }
 
   return prisma.document.update({
     where: { id },
@@ -2492,8 +2726,19 @@ export async function updateDocument(userId: string, id: string, input: Partial<
   });
 }
 
-export async function deleteDocument(userId: string, id: string) {
-  const existing = await prisma.document.findFirst({ where: { id, userId } });
+export async function deleteDocument(userId: string, businessId: string, id: string) {
+  if (!businessId) {
+    throw new Error("Workspace context required for document deletion");
+  }
+
+  const scope = await buildOwnedEntityScope(userId);
+  const existing = await prisma.document.findFirst({
+    where: {
+      id,
+      businessId,
+      ...(scope.ownDataOnly ? { userId } : {}),
+    },
+  });
   if (!existing) {
     throw new Error("Document not found");
   }

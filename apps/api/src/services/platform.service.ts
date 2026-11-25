@@ -54,7 +54,7 @@ export async function listBusinesses(opts: {
       skip: (page - 1) * pageSize,
       take: pageSize,
       include: {
-        owner: { select: { id: true, email: true, name: true } },
+        owner: { select: { id: true, email: true, name: true, phone: true } },
         _count: { select: { members: true, contacts: true } },
       },
     }),
@@ -86,6 +86,7 @@ export async function listBusinesses(opts: {
       owner: b.owner,
       ownerName: b.owner?.name || null,
       ownerEmail: b.owner?.email || b.billingEmail || null,
+      ownerPhone: b.ownerPhone || b.owner?.phone || ((b.settings as Record<string, unknown>)?.ownerPhone as string) || null,
       businessType: b.templateSlug || "generic",
       signupMethod: ((b.settings as Record<string, unknown>)?.signupMethod as string) || "email",
       lastActive: ((b.settings as Record<string, unknown>)?.lastActiveAt as string) || b.updatedAt.toISOString(),

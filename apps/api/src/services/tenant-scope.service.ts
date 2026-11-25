@@ -53,12 +53,21 @@ export type CrmScope = {
  * (same businessId as getUserBusinessId), not the oldest membership row.
  * Falls back to any membership / user.role for single-business and legacy users.
  */
-export async function resolveActorRole(userId: string): Promise<string> {
+export async function resolveActorRole(userId: string, explicitBusinessId?: string): Promise<string> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: { role: true, platformRole: true },
   });
   if (user?.platformRole === "super_admin") return "super_admin";
+
+  // Prefer role on explicit workspace if provided (multi-business safe)
+  if (explicitBusinessId) {
+    const mem = await prisma.businessMember.findFirst({
+      where: { userId, businessId: explicitBusinessId, business: { status: "active" } },
+      select: { role: true },
+    });
+    if (mem?.role) return mem.role;
+  }
 
   // Prefer role on the active workspace (multi-business safe)
   const activeBusinessId = await getUserBusinessId(userId);

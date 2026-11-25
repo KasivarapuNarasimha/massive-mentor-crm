@@ -18,10 +18,40 @@ export const PER_USER_MONTHLY_INR = {
 
 export const FREE_PLAN_LIMITS = {
   tier: "free" as const,
-  maxUsers: 2,
-  maxLeads: 500,
+  maxUsers: 1,
+  maxLeads: 100,
+  maxContacts: 100,
+  maxPipelines: 1,
+  maxPipelineStages: 3,
+  maxTasksPerMonth: 50,
+  maxProducts: 25,
   storageGb: 1,
+  aiCredits: 0,
   priceInr: 0,
+};
+
+export const STARTER_PLAN_LIMITS = {
+  tier: "starter" as const,
+  maxUsers: 50,
+  maxLeads: 1000,
+  maxContacts: 1000,
+  maxPipelines: 3,
+  maxProducts: 500,
+  storageGb: 5,
+  pricePerUserInr: 300,
+  aiCreditsDaily: 50,
+};
+
+export const PROFESSIONAL_PLAN_LIMITS = {
+  tier: "professional" as const,
+  maxUsers: 500,
+  maxLeads: 10000,
+  maxContacts: Infinity,
+  maxPipelines: Infinity,
+  maxProducts: 10000,
+  storageGb: 25,
+  pricePerUserInr: 600,
+  aiCreditsDaily: 300,
 };
 
 /**
@@ -78,7 +108,7 @@ export function roundInr(value: number): number {
 }
 
 export function defaultUserCount(tier: SaasTier): number {
-  if (tier === "free") return 2;
+  if (tier === "free") return 1;
   return tier === "professional" ? 10 : 3;
 }
 
@@ -182,19 +212,17 @@ export function quoteSaasCharge(input: {
   let subscriptionBase: number;
   let setupFee = 0;
 
-  if (input.purpose === "renewal" || input.purpose === "upgrade" || input.purpose === "downgrade") {
+  if (input.purpose === "renewal") {
     const hasStoredBase =
       perUserContract ||
       finiteNumber(contract?.basePrice) != null ||
       finiteNumber(contract?.subscriptionBase) != null;
-    if (!hasStoredBase && !input.existingPaidSubscription && input.purpose === "renewal") {
+    if (!hasStoredBase && !input.existingPaidSubscription) {
       throw new Error("Renewal requires an existing subscription");
     }
     if (perUserContract) {
       userCount = assertUserCount(
-        input.purpose === "renewal"
-          ? (contract?.userCount ?? input.userCount ?? defaultUserCount(parsed.tier))
-          : (input.userCount ?? contract?.userCount ?? defaultUserCount(parsed.tier))
+        contract?.userCount ?? input.userCount ?? defaultUserCount(parsed.tier)
       );
       unitPrice = perUserUnit(parsed.tier, parsed.billingCycle);
       subscriptionBase = roundInr(userCount * unitPrice);
@@ -204,6 +232,13 @@ export function quoteSaasCharge(input: {
       unitPrice = subscriptionBase;
       pricingVersion = "legacy";
     }
+    setupFee = 0;
+  } else if (input.purpose === "upgrade" || input.purpose === "downgrade") {
+    userCount = assertUserCount(
+      input.userCount ?? contract?.userCount ?? defaultUserCount(parsed.tier)
+    );
+    unitPrice = perUserUnit(parsed.tier, parsed.billingCycle);
+    subscriptionBase = roundInr(userCount * unitPrice);
     setupFee = 0;
   } else {
     userCount = assertUserCount(input.userCount ?? defaultUserCount(parsed.tier));

@@ -81,6 +81,16 @@ export async function completeOnboarding(req: AuthenticatedRequest, res: Respons
       return res.status(401).json({ success: false, error: "Not authenticated" });
     }
 
+    const { resolveActorRole } = await import("../services/tenant-scope.service.js");
+    const actorRole = await resolveActorRole(req.user.id).catch(() => req.user?.role);
+    const ADMIN_ROLES = ["owner", "admin", "business_admin", "ceo", "super_admin"];
+    if (!ADMIN_ROLES.includes(String(actorRole || "").toLowerCase())) {
+      return res.status(403).json({
+        success: false,
+        error: "Only business administrators can complete onboarding or configure templates",
+      });
+    }
+
     const {
       businessName,
       businessType,
@@ -242,19 +252,22 @@ export async function getOnboardingChecklist(req: AuthenticatedRequest, res: Res
     const fullBiz = await prisma.business.findUniqueOrThrow({ where: { id: business.id } });
     const settings = (fullBiz.settings as Record<string, unknown>) || {};
 
-    const [leadCount, taskCount, memberCount, profile] = await Promise.all([
+    const [leadCount, clientCount, taskCount, memberCount, aiCount, profile] = await Promise.all([
       prisma.contact.count({ where: { businessId: business.id, type: "lead" } }),
+      prisma.contact.count({ where: { businessId: business.id, type: "client" } }),
       prisma.task.count({ where: { businessId: business.id } }),
       prisma.businessMember.count({ where: { businessId: business.id } }),
+      prisma.aiGeneration.count({ where: { userId: req.user.id } }),
       prisma.businessProfile.findUnique({ where: { userId: req.user.id } }),
     ]);
 
     const isProfileComplete = Boolean(
       (fullBiz.name && fullBiz.name !== "My Business") || profile?.businessName
     );
-    const isDashboardExplored = true;
     const isFirstLeadAdded = leadCount > 0;
+    const isFirstContactAdded = clientCount > 0;
     const isFirstTaskCreated = taskCount > 0;
+    const isAiExplored = aiCount > 0 || Boolean(settings.aiExplored);
     const isTeamMemberInvited = memberCount > 1;
     const isTourCompleted = Boolean(settings.tourCompleted);
 
@@ -262,42 +275,49 @@ export async function getOnboardingChecklist(req: AuthenticatedRequest, res: Res
       {
         id: "profile",
         label: "Complete business profile",
-        description: "Set your business name, type, and details",
+        description: "Set your business name, industry category, and company details",
         completed: isProfileComplete,
         href: "/dashboard/settings/profile",
       },
       {
-        id: "dashboard",
-        label: "Explore your dashboard",
-        description: "Review your key CRM metrics and activity",
-        completed: isDashboardExplored,
-        href: "/dashboard",
-      },
-      {
         id: "first_lead",
         label: "Add your first lead",
-        description: "Capture contact details and set lead stage",
+        description: "Capture customer inquiries and track deal potential",
         completed: isFirstLeadAdded,
         href: "/dashboard/leads",
       },
       {
+        id: "first_contact",
+        label: "Add your first contact",
+        description: "Build your 360-degree customer directory",
+        completed: isFirstContactAdded,
+        href: "/dashboard/clients",
+      },
+      {
         id: "first_task",
         label: "Create your first task",
-        description: "Organize client follow-ups and deadlines",
+        description: "Organize client follow-ups, calls, and deadlines",
         completed: isFirstTaskCreated,
         href: "/dashboard/tasks",
       },
       {
+        id: "explore_ai",
+        label: "Explore AI sales intelligence",
+        description: "Generate sales proposals and competitive insights",
+        completed: isAiExplored,
+        href: "/dashboard/ai-sales",
+      },
+      {
         id: "invite_team",
-        label: "Invite a team member",
-        description: "Collaborate with your sales & support team",
+        label: "Invite team members",
+        description: "Collaborate with sales reps (Free plan allows up to 2 users)",
         completed: isTeamMemberInvited,
         href: "/dashboard/team",
       },
       {
         id: "product_tour",
         label: "Complete the interactive product tour",
-        description: "Learn how to use key features across the CRM",
+        description: "Learn how to use key features across every CRM module",
         completed: isTourCompleted,
         action: "restart_tour",
       },

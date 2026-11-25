@@ -85,6 +85,15 @@ export const MODULE_CATALOG: Array<{
     category: "crm",
     sortOrder: 10,
   },
+  {
+    key: "team_chat",
+    label: "Team Chat",
+    description: "Internal team communication, direct messages, and channels",
+    routePrefix: "/dashboard/communication/chat",
+    apiPrefixes: ["/api/team-chat", "/api/communication/chat"],
+    category: "crm",
+    sortOrder: 105,
+  },
   { key: "reports", label: "Reports", routePrefix: "/dashboard/reports", apiPrefixes: ["/api/reports"], category: "insights", sortOrder: 10 },
   { key: "ai_sales", label: "AI Sales", routePrefix: "/dashboard/ai-sales", apiPrefixes: ["/api/crm/ai", "/api/ai"], category: "ai", sortOrder: 11 },
   { key: "mentor", label: "AI Mentor", routePrefix: "/dashboard/mentor", apiPrefixes: ["/api/mentor", "/api/ai"], category: "ai", sortOrder: 12 },
@@ -191,7 +200,7 @@ export const ROLE_TEMPLATE_DEFAULTS: Array<{
     label: "Sales Executive",
     sortOrder: 4,
     modules: [
-      "dashboard", "leads", "clients", "deals", "tasks", "meetings", "notes", "media", "whatsapp",
+      "dashboard", "leads", "clients", "deals", "tasks", "meetings", "notes", "documents", "media", "whatsapp",
       "ai_sales", "mentor", "field_sales", "activity", "profile", "appearance",
     ],
   },
@@ -510,6 +519,7 @@ export function moduleKeyForRoute(pathname: string): string | null {
   if (path.startsWith("/dashboard/settings/appearance")) return "appearance";
   if (path === "/dashboard/profile" || path.startsWith("/dashboard/profile/")) return "profile";
   if (path === "/dashboard" || path === "/dashboard/") return "dashboard";
+  if (path === "/dashboard/team-chat" || path.startsWith("/dashboard/team-chat/")) return "team_chat";
 
   let best: { key: string; len: number } | null = null;
   for (const m of MODULE_CATALOG) {

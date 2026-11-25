@@ -151,8 +151,11 @@ app.use(
       "Accept",
       "Origin",
       "X-Requested-With",
+      "X-Workspace-Id",
+      "X-Business-Id",
+      "X-Viewing-As",
     ],
-    exposedHeaders: ["Content-Disposition"],
+    exposedHeaders: ["Content-Disposition", "X-Workspace-Id", "X-Business-Id"],
     optionsSuccessStatus: 204,
     preflightContinue: false,
     maxAge: 86400,
@@ -244,9 +247,12 @@ import marketingRoutes from "./routes/marketing.routes.js";
 import crmRoutes from "./routes/crm.routes.js";
 import automationRoutes from "./routes/automation.routes.js";
 import integrationRoutes from "./routes/integration.routes.js";
+import integrationSubscriptionRoutes from "./routes/integration-subscription.routes.js";
 import teamRoutes from "./routes/team.routes.js";
+import teamChatRoutes from "./routes/team-chat.routes.js";
 import reportRoutes from "./routes/report.routes.js";
 import businessRoutes from "./routes/business.routes.js";
+import workspaceRoutes from "./routes/workspace.routes.js";
 import templateRoutes from "./routes/template.routes.js";
 import dashboardRoutes from "./routes/dashboard.routes.js";
 import portalRoutes from "./routes/portal.routes.js";
@@ -303,11 +309,15 @@ app.use("/api/crm", requireAuthMw, requireModuleFromPath, crmRoutes);
 app.use("/api/leads", requireAuthMw, requireModuleFromPath, leadsRoutes);
 app.use("/api/automations", requireAuthMw, requireModuleFromPath, automationRoutes);
 // Public WhatsApp webhook is registered earlier; authenticated integration routes below
+app.use("/api/integrations/subscriptions", integrationSubscriptionRoutes);
 app.use("/api/integrations", requireAuthMw, requireModuleFromPath, integrationRoutes);
 app.use("/api/teams", requireAuthMw, requireModuleFromPath, teamRoutes);
+app.use("/api/team-chat", teamChatRoutes);
+app.use("/api/communication/chat", teamChatRoutes);
 app.use("/api/reports", requireAuthMw, requireModuleFromPath, reportRoutes);
 app.use("/api/business", businessRoutes);
 app.use("/api/businesses", businessRoutes);
+app.use("/api/workspaces", workspaceRoutes);
 app.use("/api/templates", templateRoutes);
 /** Custom Fields engine — definitions in BusinessConfig; auth on router */
 app.use("/api/custom-fields", customFieldsRoutes);
@@ -449,6 +459,8 @@ server = app.listen(PORT, () => {
         lockedSubs: result?.lockedSubs,
         reminders: result?.reminders,
         renewals: result?.renewalReminders,
+        expiredIntegrations: (result as any)?.expiredIntegrationSubscriptions,
+        pastDueIntegrations: (result as any)?.pastDueIntegrationSubscriptions,
       });
       return result;
     });

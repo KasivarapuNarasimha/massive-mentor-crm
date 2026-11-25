@@ -49,7 +49,7 @@ async function normalizeStandardTrial(biz: {
   trialEndsAt: Date | null;
   trialStartDate: Date | null;
 }> {
-  if (!biz.isTrial && biz.planStatus !== "trial" && biz.plan !== "trial") {
+  if (biz.plan === "free" || (!biz.isTrial && biz.planStatus !== "trial" && biz.plan !== "trial")) {
     return {
       trialDays: biz.trialDays,
       trialEndsAt: biz.trialEndsAt,
@@ -114,7 +114,7 @@ async function normalizeStandardTrial(biz: {
   };
 }
 
-export async function evaluateBillingAccess(userId: string): Promise<BillingAccess> {
+export async function evaluateBillingAccess(userId: string, explicitBusinessId?: string): Promise<BillingAccess> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: { platformRole: true },
@@ -128,11 +128,11 @@ export async function evaluateBillingAccess(userId: string): Promise<BillingAcce
       trialEndsAt: null,
       trialDaysRemaining: null,
       subscriptionEndsAt: null,
-      businessId: null,
+      businessId: explicitBusinessId || null,
     };
   }
 
-  const businessId = await getUserBusinessId(userId);
+  const businessId = explicitBusinessId || (await getUserBusinessId(userId));
   if (!businessId) {
     // No business yet — allow profile onboarding paths only (caller decides)
     return {
@@ -183,9 +183,112 @@ export async function evaluateBillingAccess(userId: string): Promise<BillingAcce
     };
   }
 
+  const planLower = String(bizRaw.plan || "").toLowerCase();
+  const PAID_PLAN_KEYWORDS = ["starter", "basic", "pro", "professional", "enterprise"];
+  const isPaidPlan =
+    planLower &&
+    planLower !== "free" &&
+    planLower !== "trial" &&
+    PAID_PLAN_KEYWORDS.some((kw) => planLower.includes(kw));
+
+  // 1. NON-PAID ACCOUNTS — FREE PLAN (Permanent ₹0 SaaS Tier)
+  // All customers who have not purchased a paid tier receive permanent Free Plan access.
+  // Legacy trial records and un-subscribed workspaces are automatically healed to the Free Plan.
+  if (!isPaidPlan) {
+    if (bizRaw.status === "deleted" || bizRaw.planStatus === "deleted") {
+      return {
+        allowed: false,
+        reason: "deleted",
+        isTrial: false,
+        isLocked: true,
+        planStatus: "deleted",
+        trialEndsAt: null,
+        trialDaysRemaining: null,
+        subscriptionEndsAt: null,
+        businessId: bizRaw.id,
+        businessName: bizRaw.name,
+        plan: "free",
+        licenseStatus: "expired",
+      };
+    }
+
+    if (bizRaw.status === "suspended" || bizRaw.planStatus === "suspended") {
+      return {
+        allowed: false,
+        reason: "suspended",
+        isTrial: false,
+        isLocked: true,
+        planStatus: "suspended",
+        trialEndsAt: null,
+        trialDaysRemaining: null,
+        subscriptionEndsAt: null,
+        businessId: bizRaw.id,
+        businessName: bizRaw.name,
+        plan: "free",
+        licenseStatus: "suspended",
+      };
+    }
+
+    // Self-heal: ensure DB reflects active Free Plan (clears legacy trial & lock flags)
+    const needsHeal =
+      bizRaw.plan !== "free" ||
+      bizRaw.isTrial ||
+      bizRaw.isLocked ||
+      bizRaw.planStatus !== "active" ||
+      bizRaw.trialEndsAt !== null ||
+      (bizRaw.trialDays != null && bizRaw.trialDays > 0);
+
+    if (needsHeal) {
+      await prisma.business
+        .update({
+          where: { id: bizRaw.id },
+          data: {
+            plan: "free",
+            planStatus: "active",
+            licenseStatus: "active",
+            isTrial: false,
+            isLocked: false,
+            trialDays: 0,
+            trialStartDate: null,
+            trialEndsAt: null,
+          },
+        })
+        .catch(() => undefined);
+
+      void import("./subscription-realtime.service.js")
+        .then(({ publishSubscriptionChange }) =>
+          publishSubscriptionChange(bizRaw.id, {
+            plan: "free",
+            planStatus: "active",
+            isTrial: false,
+            licenseStatus: "active",
+            isLocked: false,
+            subscriptionEndsAt: null,
+            source: "free_plan_heal",
+            action: "free_plan_activate",
+          })
+        )
+        .catch(() => undefined);
+    }
+
+    return {
+      allowed: true,
+      isTrial: false,
+      isLocked: false,
+      planStatus: "active",
+      trialEndsAt: null,
+      trialDaysRemaining: null,
+      subscriptionEndsAt: null,
+      businessId: bizRaw.id,
+      businessName: bizRaw.name,
+      plan: "free",
+      licenseStatus: "active",
+    };
+  }
+
+  // 2. PAID PLANS (Starter, Professional, Enterprise)
   // Self-heal: Super Admin (or payment) set a paid plan but left isTrial=true —
   // CRM would keep showing Trial banner. Clear trial when plan is paid + active.
-  const planLower = String(bizRaw.plan || "").toLowerCase();
   const looksPaidPlan =
     planLower &&
     planLower !== "trial" &&

@@ -20,6 +20,7 @@ import { ActivityHistoryPanel } from "@/components/activity/ActivityHistoryPanel
 import { FeatureSearch } from "@/components/dashboard/FeatureSearch";
 import { canAccessPath } from "@/lib/module-permissions";
 import { canViewTeamActivity } from "@/lib/team-activity-access";
+import { LockedAIInsights } from "@/components/ai/LockedAIInsights";
 
 const AnalyticsDashboard = lazy(() =>
   import("@/components/dashboard/AnalyticsDashboard").then((m) => ({
@@ -86,6 +87,8 @@ type AiRec = {
   priority?: string;
   urgency?: string;
   actionType?: string;
+  contactId?: string;
+  entityId?: string;
 };
 
 type FinanceKpis = {
@@ -263,6 +266,7 @@ export function PremiumDashboard() {
   const dataVersion = useDataVersion();
   const { portal } = usePortal();
   const { plan, isTrial, tier, accessKnown } = usePlan();
+  const isFreePlan = String(plan || "").toLowerCase() === "free";
   const moduleKeys = useMemo(
     () => (Array.isArray(portal?.modules) ? portal.modules : null),
     [portal?.modules]
@@ -374,8 +378,10 @@ export function PremiumDashboard() {
       api.getCrmMeetings("?pageSize=30", token),
       api.get<{ audit?: unknown[]; activities?: unknown[] }>("/automations/activity?pageSize=20", token),
       api.get<{ kpis?: FinanceKpis }>("/finance/dashboard", token),
-      // Same limit as AiFollowupCenter so in-flight/TTL dedupe can share one call
-      api.get<{ recommendations?: unknown[]; items?: unknown[] }>("/crm/ai/followup-engine?limit=40", token),
+      // Skip live AI recommendations call for Free accounts (zero unnecessary API traffic)
+      !isFreePlan
+        ? api.get<{ recommendations?: unknown[]; items?: unknown[] }>("/crm/ai/followup-engine?limit=40", token)
+        : Promise.resolve({ success: true as const, data: { items: [] } }),
       api.getMediaStats(token),
       api.getLeadAssignmentSummary(token),
       canSeeMemberActivity
@@ -436,10 +442,23 @@ export function PremiumDashboard() {
       if (fk && typeof fk === "object") setFinance(fk);
     }
 
-    if (aiRes.success && aiRes.data) {
+    if (aiRes.success && aiRes.data && !isFreePlan) {
       const rawAi = aiRes.data as { recommendations?: AiRec[]; items?: AiRec[] };
       const recs = rawAi.recommendations || rawAi.items || [];
-      if (Array.isArray(recs)) setAiRecs(recs.slice(0, 6));
+      if (Array.isArray(recs)) {
+        // Prevent duplicate/repetitive cards for the same lead
+        const seen = new Set<string>();
+        const uniqueRecs: AiRec[] = [];
+        for (const r of recs) {
+          const dedupeKey = r.contactId || r.entityId || r.title;
+          if (!seen.has(dedupeKey)) {
+            seen.add(dedupeKey);
+            uniqueRecs.push(r);
+          }
+          if (uniqueRecs.length >= 4) break;
+        }
+        setAiRecs(uniqueRecs);
+      }
     }
 
     if (mediaRes.success && mediaRes.data) {
@@ -1594,74 +1613,78 @@ export function PremiumDashboard() {
           </div>
         </article>
 
-        {/* AI Insights */}
-        <article className="rounded-lg border border-border bg-card p-4 sm:p-5 shadow-sm">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-sm font-semibold text-foreground flex items-center gap-2">
-              <span
-                className="flex h-7 w-7 items-center justify-center rounded-md bg-accent border border-border text-[10px] font-semibold text-primary"
-                aria-hidden
-              >
-                AI
-              </span>
-              AI Insights
-            </h3>
-            <Link
-              href="/dashboard/ai-sales"
-              className="text-[11px] text-primary font-semibold focus-ring rounded"
-            >
-              Open AI
-            </Link>
-          </div>
-          {aiRecs.length === 0 ? (
-            <EmptyBlock
-              title="No AI insights yet"
-              hint="Score leads and run follow-ups to unlock predictions and suggestions."
-              actionHref="/dashboard/ai-sales"
-              actionLabel="Run AI sales tools"
-            />
-          ) : (
-            <ul className="space-y-2.5">
-              {aiRecs.map((r) => (
-                <li
-                  key={r.id}
-                  className="rounded-xl border border-border/80 bg-background/40 px-3 py-2.5"
+        {/* AI Insights — Locked for Free accounts, live for Paid accounts */}
+        {isFreePlan ? (
+          <LockedAIInsights mode="card" />
+        ) : (
+          <article className="rounded-lg border border-border bg-card p-4 sm:p-5 shadow-sm">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-sm font-semibold text-foreground flex items-center gap-2">
+                <span
+                  className="flex h-7 w-7 items-center justify-center rounded-md bg-accent border border-border text-[10px] font-semibold text-primary"
+                  aria-hidden
                 >
-                  <div className="flex items-start gap-2">
-                    <span
-                      className={`mt-1 h-2 w-2 rounded-full shrink-0 ${
-                        r.urgency === "red" || r.priority === "high"
-                          ? "bg-red-400"
-                          : r.urgency === "yellow" || r.priority === "medium"
-                            ? "bg-amber-400"
-                            : "bg-emerald-400"
-                      }`}
-                      aria-hidden
-                    />
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-foreground truncate">{r.title}</p>
-                      {r.reason && (
-                        <p className="mt-0.5 text-xs text-muted-foreground line-clamp-2">{r.reason}</p>
-                      )}
+                  AI
+                </span>
+                AI Insights
+              </h3>
+              <Link
+                href="/dashboard/ai-sales"
+                className="text-[11px] text-primary font-semibold focus-ring rounded"
+              >
+                Open AI
+              </Link>
+            </div>
+            {aiRecs.length === 0 ? (
+              <EmptyBlock
+                title="No AI insights yet"
+                hint="Score leads and run follow-ups to unlock predictions and suggestions."
+                actionHref="/dashboard/ai-sales"
+                actionLabel="Run AI sales tools"
+              />
+            ) : (
+              <ul className="space-y-2.5">
+                {aiRecs.map((r) => (
+                  <li
+                    key={r.id}
+                    className="rounded-xl border border-border/80 bg-background/40 px-3 py-2.5"
+                  >
+                    <div className="flex items-start gap-2">
+                      <span
+                        className={`mt-1 h-2 w-2 rounded-full shrink-0 ${
+                          r.urgency === "red" || r.priority === "high"
+                            ? "bg-red-400"
+                            : r.urgency === "yellow" || r.priority === "medium"
+                              ? "bg-amber-400"
+                              : "bg-emerald-400"
+                        }`}
+                        aria-hidden
+                      />
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-foreground truncate">{r.title}</p>
+                        {r.reason && (
+                          <p className="mt-0.5 text-xs text-muted-foreground line-clamp-2">{r.reason}</p>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-          <div className="mt-4 grid grid-cols-2 gap-2 text-[11px]">
-            <div className="rounded-xl border border-border bg-background/50 px-3 py-2">
-              <div className="text-muted-foreground">Pipeline value</div>
-              <div className="font-semibold text-foreground tabular-nums">
-                {formatCurrency(n(reports?.pipelineValue), currency)}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="mt-4 grid grid-cols-2 gap-2 text-[11px]">
+              <div className="rounded-xl border border-border bg-background/50 px-3 py-2">
+                <div className="text-muted-foreground">Pipeline value</div>
+                <div className="font-semibold text-foreground tabular-nums">
+                  {formatCurrency(n(reports?.pipelineValue), currency)}
+                </div>
+              </div>
+              <div className="rounded-xl border border-border bg-background/50 px-3 py-2">
+                <div className="text-muted-foreground">Win rate</div>
+                <div className="font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">{conversion}%</div>
               </div>
             </div>
-            <div className="rounded-xl border border-border bg-background/50 px-3 py-2">
-              <div className="text-muted-foreground">Win rate</div>
-              <div className="font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">{conversion}%</div>
-            </div>
-          </div>
-        </article>
+          </article>
+        )}
       </section>
     </div>
   );

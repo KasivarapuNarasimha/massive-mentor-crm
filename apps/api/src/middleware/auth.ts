@@ -12,6 +12,9 @@ export interface AuthenticatedRequest extends Request {
   };
   /** Populated when requireTenant runs (Phase 1+) */
   tenant?: TenantContext;
+  /** Active workspace context (X-Workspace-Id validated against BusinessMember) */
+  businessId?: string;
+  workspaceRole?: string;
   /** JWT portal audience — customer | admin | demo */
   portal?: PortalAudience;
   supportMode?: boolean;
@@ -199,16 +202,20 @@ export function requireRole(allowedRoles: string[]) {
       }
       try {
         const { resolveActorRole } = await import("../services/tenant-scope.service.js");
-        const role = await resolveActorRole(req.user.id);
+        const role = req.workspaceRole || (await resolveActorRole(req.user.id, req.businessId));
         if (
           role === "super_admin" ||
-          allowedRoles.includes(role) ||
-          allowedRoles.includes(req.user.role || "")
+          req.user.platformRole === "super_admin" ||
+          allowedRoles.includes(role)
         ) {
           return next();
         }
+        // If workspace context is active, do not fall back to global profile role
+        if (!req.businessId && allowedRoles.includes(req.user.role || "")) {
+          return next();
+        }
       } catch {
-        const userRole = req.user.role || "sales_executive";
+        const userRole = req.workspaceRole || req.user.role || "sales_executive";
         if (allowedRoles.includes(userRole)) return next();
       }
       return res.status(403).json({ success: false, error: "Insufficient permissions" });

@@ -85,3 +85,30 @@ export async function nextPlatformInvoiceNumber(): Promise<string> {
 
   return `${seq.prefix}${String(seq.lastValue).padStart(6, "0")}`;
 }
+
+/**
+ * Concurrency-safe Credit Note numbers: MM-CN-YYYY-000001
+ */
+export async function nextCreditNoteNumber(): Promise<string> {
+  const year = new Date().getFullYear();
+  const key = `saas:credit_note:global:${year}`;
+
+  const seq = await prisma.$transaction(async (tx) => {
+    await tx.$executeRawUnsafe(
+      `SELECT pg_advisory_xact_lock(hashtext($1::text))`,
+      key
+    );
+    const existing = await tx.invoiceSequence.findUnique({ where: { key } });
+    if (existing) {
+      return tx.invoiceSequence.update({
+        where: { key },
+        data: { lastValue: { increment: 1 } },
+      });
+    }
+    return tx.invoiceSequence.create({
+      data: { key, lastValue: 1, prefix: `MM-CN-${year}-` },
+    });
+  });
+
+  return `${seq.prefix}${String(seq.lastValue).padStart(6, "0")}`;
+}

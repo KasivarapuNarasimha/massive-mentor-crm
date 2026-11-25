@@ -60,17 +60,19 @@ export type ResolvedPortal = {
 };
 
 const WORKSPACE_ADMIN_ROLES = new Set([
+  "super_admin",
   "business_admin",
   "admin",
   "owner",
   "ceo",
-  "super_admin",
 ]);
 
 /** Canonical workspace roles (plus any from BusinessConfig) */
 export const DEFAULT_WORKSPACE_ROLES: WorkspaceRoleOption[] = [
-  { key: "ceo", label: "CEO" },
+  { key: "owner", label: "Owner" },
+  { key: "admin", label: "Admin" },
   { key: "business_admin", label: "Business Admin" },
+  { key: "ceo", label: "CEO" },
   { key: "sales_manager", label: "Sales Manager" },
   { key: "sales_executive", label: "Sales Executive" },
   { key: "marketing", label: "Marketing" },
@@ -118,7 +120,7 @@ export function matchPortal(
   // Legacy aliases
   const aliases: Record<string, string[]> = {
     admin: ["business_admin", "admin", "owner"],
-    owner: ["business_admin", "owner", "ceo"],
+    owner: ["business_admin", "owner"],
     manager: ["sales_manager", "manager"],
     support: ["support_executive", "support"],
   };
@@ -211,10 +213,22 @@ export async function resolveUserPortal(
       throw new Error("Only Business Admin can switch workspace role view");
     }
     role = requested;
-    isWorkspacePreview = true;
+    // An owner viewing as business_admin or vice-versa is operating as a workspace administrator, not an employee preview
+    const isEquivalentAdmin =
+      (actualRole === "owner" && requested === "business_admin") ||
+      (actualRole === "business_admin" && requested === "owner");
+    isWorkspacePreview = !isEquivalentAdmin;
   }
 
   let portal = matchPortal(portals, role, isWorkspacePreview ? "user" : platformRole);
+
+  if (portal) {
+    const roleLabel = labelForRole(role);
+    portal = {
+      ...portal,
+      label: role === "ceo" ? "CEO Portal" : `${roleLabel} Portal`,
+    };
+  }
 
   // Minimal fallback portal if config empty (backward compatible shell)
   if (!portal) {

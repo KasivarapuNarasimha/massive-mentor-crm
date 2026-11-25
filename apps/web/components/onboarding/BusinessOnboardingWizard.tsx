@@ -272,7 +272,7 @@ export function BusinessOnboardingWizard() {
                 Welcome to Massive Mentor CRM
               </h2>
               <p className="mt-2 text-sm sm:text-base text-muted-foreground leading-relaxed">
-                You&apos;ve unlocked the <strong>Free Plan</strong> with full core CRM features, 2 team seats, and 500 leads quota.
+                You&apos;ve unlocked the <strong>Free Plan</strong> with full core CRM features, 1 team seat, and 100 leads quota.
                 In the next few quick steps, we&apos;ll tailor your navigation, pipeline stages, custom fields, and terminology to match your exact industry.
               </p>
             </div>

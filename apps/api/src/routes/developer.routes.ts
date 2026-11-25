@@ -1,5 +1,6 @@
 import { Router } from "express";
-import { requireAuth, type AuthenticatedRequest } from "../middleware/auth.js";
+import { requireAuth, requireRole, type AuthenticatedRequest } from "../middleware/auth.js";
+import { requireModule } from "../middleware/requireModule.js";
 import { getUserBusinessId } from "../services/field-engine.service.js";
 import {
   createApiKey,
@@ -22,6 +23,8 @@ import { prisma } from "../lib/prisma.js";
 const router: Router = Router();
 
 router.use(requireAuth);
+router.use(requireRole(["owner", "admin", "business_admin", "ceo", "super_admin"]));
+router.use(requireModule("settings"));
 
 /** Helper to extract and validate businessId */
 async function resolveBizId(req: AuthenticatedRequest, res: any): Promise<string | null> {

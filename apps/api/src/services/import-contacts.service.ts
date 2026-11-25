@@ -1138,7 +1138,7 @@ async function importContactRows(
       select: { plan: true },
     });
     if (biz?.plan === "free") {
-      const FREE_LEAD_LIMIT = 500;
+      const FREE_LEAD_LIMIT = 100;
       const currentLeads = await prisma.contact.count({
         where: { businessId, type: "lead" },
       });
@@ -1166,7 +1166,7 @@ async function importContactRows(
           pushError(
             errors,
             overflowRows[k] ?? k + 2,
-            `Free plan limit reached (max 500 leads). Row skipped because it exceeds your available quota of ${remainingQuota} leads.`,
+            `Free plan limit reached (max 100 leads). Row skipped because it exceeds your available quota of ${remainingQuota} leads.`,
             {
               column: "Plan Limit",
               suggestedFix: "Upgrade your workspace plan to increase lead capacity.",

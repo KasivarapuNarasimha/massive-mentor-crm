@@ -42,6 +42,22 @@ export async function scoreLeadWithAi(
     throw err;
   }
 
+  // Load testing mode: mock external LLM to prevent provider rate limits and external spend
+  if (process.env.MOCK_AI_LOAD_TEST === "1") {
+    return {
+      score: 85,
+      classification: "hot" as const,
+      purchaseIntent: "high" as const,
+      keySignals: ["Immediate timeline", "Budget approved", "Executive sponsor engaged"],
+      riskFactors: ["Integration SLA clarification needed"],
+      followUpTiming: "within_2_hours",
+      recommendedActions: ["Schedule discovery demo", "Send executive technical proposal"],
+      summary: "Lead displays high intent with pre-approved budget and technical alignment.",
+      modelUsed: "mock-loadtest-llm",
+      tokensUsed: 350,
+    };
+  }
+
   // Payload abuse protection (bound input lengths)
   const sanitizedName = String(input.name || "Unknown").slice(0, 200);
   const sanitizedCompany = String(input.company || "Not specified").slice(0, 200);
@@ -148,6 +164,20 @@ export async function generateContentWithAi(
 
   const aiService = await AIService.create();
 
+  if (process.env.MOCK_AI_LOAD_TEST === "1") {
+    return {
+      type: input.type || "email",
+      tone: input.tone || "professional",
+      language: input.language || "English",
+      subject: "Follow up regarding our recent demo",
+      content: "Thank you for taking the time to review our platform. We look forward to partnering with your team.",
+      callToAction: "Schedule follow up call",
+      characterCount: 112,
+      modelUsed: "mock-loadtest-llm",
+      tokensUsed: 220,
+    };
+  }
+
   const biz = await prisma.business.findUnique({
     where: { id: businessId },
     select: { name: true },
@@ -230,6 +260,25 @@ export async function qualifyLeadWithAi(
   }
 
   const aiService = await AIService.create();
+
+  if (process.env.MOCK_AI_LOAD_TEST === "1") {
+    return {
+      qualified: true,
+      qualityGrade: "A+",
+      bantScore: {
+        budget: 25,
+        authority: 25,
+        need: 20,
+        timeline: 25,
+      },
+      buyingSignals: ["Budget approved", "CTO authority confirmed", "Immediate deployment window"],
+      objectionsOrRisks: ["Integration SLA verification required"],
+      suggestedNextStep: "Schedule solution architecture review with CTO",
+      rationale: "Enterprise qualification criteria met with high confidence.",
+      modelUsed: "mock-loadtest-llm",
+      tokensUsed: 310,
+    };
+  }
 
   const prompt = `
 You are a senior sales qualification director. Qualify this prospective deal using BANT / MEDDIC frameworks.

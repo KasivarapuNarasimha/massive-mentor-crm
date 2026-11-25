@@ -14,6 +14,7 @@ type Biz = {
   name: string;
   ownerName: string;
   ownerEmail: string;
+  ownerPhone?: string | null;
   businessType: string;
   signupMethod: string;
   status: string;
@@ -333,8 +334,11 @@ export default function AdminBusinessesPage() {
       label: "Customer",
       render: (r) => (
         <div>
-          <div className="font-medium text-foreground">{r.ownerName}</div>
+          <div className="font-medium text-foreground">{r.ownerName || "—"}</div>
           <div className="text-[11px] text-muted-foreground">{r.ownerEmail}</div>
+          {r.ownerPhone && (
+            <div className="text-[11px] text-violet-400 font-mono mt-0.5">{r.ownerPhone}</div>
+          )}
         </div>
       ),
     },
@@ -383,6 +387,21 @@ export default function AdminBusinessesPage() {
       key: "status",
       label: "Account Status",
       render: (r) => <StatusBadge value={r.status} />,
+    },
+    {
+      key: "onboardingCompleted",
+      label: "Onboarding",
+      render: (r) => (
+        <span
+          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+            r.onboardingCompleted
+              ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/30"
+              : "bg-amber-500/15 text-amber-400 border border-amber-500/30"
+          }`}
+        >
+          {r.onboardingCompleted ? "✓ Completed" : "⏳ In Progress"}
+        </span>
+      ),
     },
     {
       key: "planStatus",

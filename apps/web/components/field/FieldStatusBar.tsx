@@ -1,6 +1,6 @@
-"use client";
+   "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/lib/auth-context";
 import { api } from "@/lib/api";
@@ -42,15 +42,33 @@ function label(s?: string) {
   return "Offline";
 }
 
+type GpsState = "idle" | "acquiring" | "locked" | "denied" | "timeout" | "unavailable";
+
 /**
  * Dedicated location strip under the top navbar.
- * Fixed height (48px) — never wraps onto page titles/KPIs.
+ * Fixed height (44px) — never wraps onto page titles/KPIs.
  */
 export function FieldStatusBar() {
   const { token, isAuthenticated } = useAuth();
   const [data, setData] = useState<FieldStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [isOnline, setIsOnline] = useState<boolean>(
+    typeof navigator !== "undefined" ? navigator.onLine : true
+  );
+  const [gpsState, setGpsState] = useState<GpsState>("idle");
+
+  // Track browser online/offline network connectivity
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+    };
+  }, []);
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -74,6 +92,15 @@ export function FieldStatusBar() {
     return () => clearInterval(t);
   }, [isAuthenticated, token, load]);
 
+  // Determine whether recorded location is stale (> 2 hours old or not from today)
+  const isStale = useMemo(() => {
+    if (!data?.state?.lastUpdatedAt) return true;
+    const updatedTime = new Date(data.state.lastUpdatedAt).getTime();
+    if (isNaN(updatedTime)) return true;
+    const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
+    return Date.now() - updatedTime > TWO_HOURS_MS;
+  }, [data?.state?.lastUpdatedAt]);
+
   // Always reserve the strip height (layout-stable even while loading / offline)
   if (!isAuthenticated || !token) {
     return (
@@ -85,23 +112,62 @@ export function FieldStatusBar() {
     );
   }
 
-  const status = !loaded
-    ? "loading"
-    : data?.activeField
-      ? "in_field"
-      : data?.openMeeting
-        ? "meeting"
-        : data?.state?.status || "online";
-  const place =
-    data?.state?.lastFullAddress ||
-    data?.state?.lastLocality ||
-    data?.state?.lastCity ||
-    (data?.state?.lastSource === "gps"
-      ? "GPS active"
-      : loaded
-        ? "GPS not set — enable location"
-        : "Detecting GPS…");
+  // Active status: do NOT display "Offline" just because DB state was previously offline or GPS is off.
+  // The user has an authenticated session and active web connection.
+  const status = !isOnline
+    ? "offline"
+    : !loaded
+      ? "loading"
+      : data?.activeField
+        ? "in_field"
+        : data?.openMeeting
+          ? "meeting"
+          : "online";
+
   const inField = !!data?.activeField;
+
+  // Manual on-demand GPS update
+  const handleUpdateLocation = async () => {
+    if (!token || busy) return;
+    setBusy(true);
+    setGpsState("acquiring");
+    try {
+      const loc = await captureGps({ timeoutMs: 15000, force: true });
+      if (loc.gpsDenied || loc.permissionState === "denied") {
+        setGpsState("denied");
+        toast.error("GPS permission denied — enable location access in browser settings");
+        return;
+      }
+      if (loc.geoErrorCode === 3 || loc.failReason?.includes("TIMEOUT")) {
+        setGpsState("timeout");
+        toast.error("GPS request timed out. Please try again.");
+        return;
+      }
+      if (loc.geoErrorCode === 2 || loc.source === "unknown") {
+        setGpsState("unavailable");
+        toast.error("Location unavailable on this device");
+        return;
+      }
+
+      setGpsState("locked");
+      const res = await api.post(
+        "/location/events",
+        { eventType: "heartbeat", ...toLocationBody(loc) },
+        token
+      );
+      if (res.success) {
+        toast.success(
+          `GPS locked${loc.locality ? `: ${loc.locality}` : loc.city ? `: ${loc.city}` : ""}`
+        );
+        await load();
+      }
+    } catch {
+      setGpsState("unavailable");
+      toast.error("Could not capture GPS location");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const run = async (path: string, successMsg: string) => {
     setBusy(true);
@@ -127,6 +193,38 @@ export function FieldStatusBar() {
     setBusy(false);
   };
 
+  // Resolve location display text and tag
+  const rawAddress =
+    data?.state?.lastFullAddress ||
+    data?.state?.lastLocality ||
+    data?.state?.lastCity;
+
+  let locationText = "Detecting GPS…";
+  let locationTag: "gps" | "ip" | "cached" | "error" | null = null;
+
+  if (gpsState === "acquiring") {
+    locationText = "Acquiring GPS location…";
+  } else if (gpsState === "denied") {
+    locationText = "GPS permission denied — enable in browser settings";
+    locationTag = "error";
+  } else if (gpsState === "timeout") {
+    locationText = "GPS timed out — click Update to retry";
+    locationTag = "error";
+  } else if (gpsState === "unavailable") {
+    locationText = "Location unavailable on this device";
+    locationTag = "error";
+  } else if (rawAddress) {
+    if (isStale && gpsState !== "locked") {
+      locationText = `Last known: ${data?.state?.lastLocality || data?.state?.lastCity || rawAddress}`;
+      locationTag = "cached";
+    } else {
+      locationText = rawAddress;
+      locationTag = data?.state?.lastSource === "ip" ? "ip" : "gps";
+    }
+  } else if (loaded) {
+    locationText = "Location not set — click Update to locate";
+  }
+
   return (
     <div
       className={[
@@ -140,6 +238,7 @@ export function FieldStatusBar() {
       role="status"
       aria-live="polite"
     >
+      {/* Status Badge */}
       <span
         className={`inline-flex items-center gap-1.5 text-[10px] sm:text-[11px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded border shrink-0 ${
           STATUS_CLASS[status] || STATUS_STYLE_FALLBACK
@@ -158,22 +257,52 @@ export function FieldStatusBar() {
         {label(status)}
       </span>
 
+      {/* Location Display */}
       <div className="min-w-0 flex-1 flex items-center gap-1.5 text-xs text-muted-foreground truncate">
         <span className="text-muted-foreground shrink-0 hidden sm:inline">Location:</span>
         <span
-          className="font-medium text-foreground truncate"
-          title={data?.state?.lastFullAddress || place}
+          className={`truncate ${
+            locationTag === "error"
+              ? "text-amber-600 dark:text-amber-400 font-medium"
+              : "font-medium text-foreground"
+          }`}
+          title={rawAddress || locationText}
         >
-          {place}
+          {locationText}
         </span>
-        {data?.state?.lastSource === "gps" && (
-          <span className="shrink-0 text-[10px] text-emerald-700 dark:text-emerald-400 font-medium">GPS</span>
+
+        {locationTag === "gps" && (
+          <span className="shrink-0 text-[10px] px-1.5 py-0.2 rounded font-medium bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400">
+            GPS
+          </span>
         )}
-        {data?.state?.lastSource === "ip" && (
-          <span className="shrink-0 text-[10px] text-amber-700 dark:text-amber-400 font-medium">IP</span>
+        {locationTag === "ip" && (
+          <span className="shrink-0 text-[10px] px-1.5 py-0.2 rounded font-medium bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-400">
+            IP
+          </span>
         )}
+        {locationTag === "cached" && (
+          <span
+            className="shrink-0 text-[10px] px-1.5 py-0.2 rounded font-medium bg-muted text-muted-foreground"
+            title="Location from a previous session (not current live)"
+          >
+            Cached
+          </span>
+        )}
+
+        {/* On-demand GPS refresh button */}
+        <button
+          type="button"
+          onClick={handleUpdateLocation}
+          disabled={busy || gpsState === "acquiring"}
+          className="ml-1 text-[11px] text-primary hover:text-primary-hover hover:underline shrink-0 font-medium disabled:opacity-50 inline-flex items-center gap-1"
+          title="Update current GPS location"
+        >
+          {gpsState === "acquiring" ? "Locating…" : "Update GPS"}
+        </button>
       </div>
 
+      {/* Actions */}
       <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
         {!inField ? (
           <button

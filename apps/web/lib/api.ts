@@ -51,6 +51,76 @@ function networkErrorMessage(err: unknown, url: string): string {
   return `Network error: ${msg}`;
 }
 
+export type IntegrationSubscriptionItem = {
+  id: string;
+  businessId: string;
+  provider: string;
+  status: string;
+  monthlyPrice: number;
+  currency: string;
+  autoRenew: boolean;
+  renewalDate: string | null;
+  cancelledAt: string | null;
+  createdAt: string;
+  pricing: {
+    monthlyPrice: number;
+    subtotal: number;
+    gst: number;
+    amount: number;
+    monthlyPricePaise: number;
+    gstPaise: number;
+    totalPaise: number;
+    currency: string;
+  };
+  recurring?: {
+    razorpaySubscriptionId?: string;
+    mandateStatus?: string;
+    autoRenew?: boolean;
+    authorizedAt?: string;
+    cancelledAt?: string;
+  } | null;
+  metadata?: Record<string, unknown>;
+};
+
+export type IntegrationSubscriptionsSummary = {
+  totalSubscriptions: number;
+  activeCount: number;
+  monthlySubtotal: number;
+  monthlyGst: number;
+  monthlyTotal: number;
+  currency: string;
+};
+
+export type IntegrationOrderResult = {
+  orderId: string;
+  amount: number;
+  amountPaise: number;
+  currency: string;
+  subtotal: number;
+  gst: number;
+  provider: string;
+  keyId: string;
+  subscription?: Record<string, unknown>;
+  isReactivated?: boolean;
+};
+
+export type IntegrationOrderResponse = {
+  success?: boolean;
+  subscription?: Record<string, unknown>;
+  order?: IntegrationOrderResult;
+  reactivatedWithoutCharge?: boolean;
+  message?: string;
+  error?: string;
+  orderId?: string;
+  amount?: number;
+  amountPaise?: number;
+  currency?: string;
+  subtotal?: number;
+  gst?: number;
+  provider?: string;
+  keyId?: string;
+};
+
 class ApiClient {
   private baseUrl: string;
   /** Last connectivity probe result (for banners). */
@@ -241,6 +311,17 @@ class ApiClient {
 
     if (token) {
       (headers as Record<string, string>)["Authorization"] = `Bearer ${token}`;
+    }
+
+    if (typeof window !== "undefined") {
+      try {
+        const storedWorkspace = localStorage.getItem("massive_mentor_workspace_id");
+        if (storedWorkspace && !(headers as Record<string, string>)["X-Workspace-Id"]) {
+          (headers as Record<string, string>)["X-Workspace-Id"] = storedWorkspace;
+        }
+      } catch {
+        /* ignore */
+      }
     }
 
     const path = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
@@ -1679,6 +1760,117 @@ class ApiClient {
       checks: Array<{ name: string; passed: boolean; detail: string; warning?: boolean }>;
     }>("/integrations/whatsapp/diagnostics", token);
   }
+
+  // ── Integration Subscriptions & Billing ────────────────────────
+  async getIntegrationSubscriptions(token?: string | null) {
+    return this.get<{
+      businessId: string;
+      subscriptions: IntegrationSubscriptionItem[];
+      summary: IntegrationSubscriptionsSummary;
+    }>("/integrations/subscriptions", token);
+  }
+
+  async createIntegrationSubscriptionOrder(provider: string, token?: string | null) {
+    return this.post<IntegrationOrderResponse>("/integrations/subscriptions/order", { provider }, token);
+  }
+
+  async verifyIntegrationSubscriptionPayment(
+    body: {
+      provider: string;
+      razorpayPaymentId: string;
+      razorpayOrderId?: string;
+      razorpaySignature?: string;
+    },
+    token?: string | null
+  ) {
+    return this.post<{
+      success: boolean;
+      subscription: Record<string, unknown>;
+      payment: Record<string, unknown>;
+      isIdempotentReplay?: boolean;
+    }>("/integrations/subscriptions/verify", body, token);
+  }
+
+  async cancelIntegrationSubscription(provider: string, token?: string | null) {
+    return this.post<{
+      success: boolean;
+      subscription: Record<string, unknown>;
+      message: string;
+    }>("/integrations/subscriptions/cancel", { provider }, token);
+  }
+
+  // ── Recurring Subscription Mandates (Phase 4C.1) ─────────────────
+  async createRecurringMandate(
+    body: {
+      type: "saas_subscription" | "integration_addon";
+      planCode?: string;
+      userCount?: number;
+      provider?: string;
+    },
+    token?: string | null
+  ) {
+    return this.post<{
+      subscriptionId: string;
+      keyId: string;
+      planKey: string;
+      planName: string;
+      quantity: number;
+      unitAmountPaise: number;
+      totalMonthlyPaise: number;
+      totalMonthlyRupees: number;
+      requiresAfaStepUp: boolean;
+      complianceNotes: string[];
+    }>("/billing/subscriptions/mandate", body, token);
+  }
+
+  async verifyRecurringMandate(
+    body: {
+      razorpaySubscriptionId: string;
+      razorpayPaymentId: string;
+      razorpaySignature: string;
+    },
+    token?: string | null
+  ) {
+    return this.post<{
+      success: boolean;
+      type: string;
+      subscriptionId: string;
+      invoiceNumber: string;
+      amount: number;
+      message: string;
+    }>("/billing/subscriptions/verify-mandate", body, token);
+  }
+
+  async cancelRecurringMandate(
+    body: {
+      type: "saas_subscription" | "integration_addon";
+      provider?: string;
+    },
+    token?: string | null
+  ) {
+    return this.post<{
+      success: boolean;
+      subscriptionId?: string;
+      message: string;
+    }>("/billing/subscriptions/cancel-mandate", body, token);
+  }
+
+  async getRecurringMandateStatus(token?: string | null) {
+    return this.get<{
+      saasRecurring: Record<string, unknown> | null;
+      plan: string | null;
+      planStatus: string | null;
+      subscriptionEndsAt: string | null;
+      autoRenew: boolean;
+      addons: Array<{
+        provider: string;
+        status: string;
+        autoRenew: boolean;
+        renewalDate: string | null;
+        recurring: Record<string, unknown> | null;
+      }>;
+    }>("/billing/subscriptions/mandate-status", token);
+  }
   async listMediaKits(token?: string | null) {
     return this.get<{ kits: Array<Record<string, unknown>> }>("/media/kits", token);
   }
@@ -2616,6 +2808,17 @@ async waListTemplates(token?: string | null) {
     if (token) {
       (headers as Record<string, string>)["Authorization"] = `Bearer ${token}`;
     }
+
+    if (typeof window !== "undefined") {
+      try {
+        const storedWorkspace = localStorage.getItem("massive_mentor_workspace_id");
+        if (storedWorkspace && !(headers as Record<string, string>)["X-Workspace-Id"]) {
+          (headers as Record<string, string>)["X-Workspace-Id"] = storedWorkspace;
+        }
+      } catch {
+        /* ignore */
+      }
+    }
     const path = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
     const url = `${this.baseUrl}${path}`;
     const controller = new AbortController();
@@ -3056,6 +3259,21 @@ async waListTemplates(token?: string | null) {
       workspaceRoles: Array<{ key: string; label: string }>;
       aiFeatures: Array<{ key: string; label: string; output: string }>;
     }>(`/portal/current${q}`, token);
+  }
+
+  async getWorkspaces(token?: string | null) {
+    return this.get<{
+      workspaces: Array<{
+        id: string;
+        name: string;
+        slug?: string | null;
+        status: string;
+        plan?: string | null;
+        isTrial?: boolean;
+        role: string;
+      }>;
+      total: number;
+    }>("/workspaces", token ?? undefined);
   }
 
   async put<T>(endpoint: string, body: unknown, token?: string | null) {

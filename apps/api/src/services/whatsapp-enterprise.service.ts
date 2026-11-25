@@ -484,6 +484,12 @@ export async function saveAssignRule(
   };
 
   if (input.id) {
+    const existing = await prisma.whatsAppAssignRule.findFirst({
+      where: { id: input.id, businessId },
+    });
+    if (!existing) {
+      throw new Error("Assignment rule not found or not accessible");
+    }
     return prisma.whatsAppAssignRule.update({
       where: { id: input.id },
       data,

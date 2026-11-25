@@ -69,7 +69,9 @@ export const NAV_HIERARCHY: NavMainModuleDef[] = [
         label: "Communication",
         features: [
           { id: "crm-whatsapp", label: "WhatsApp", href: "/dashboard/whatsapp" },
+          { id: "crm-team-chat", label: "Team Chat", href: "/dashboard/communication/chat" },
           { id: "crm-media", label: "Media Library", href: "/dashboard/media" },
+          { id: "crm-integrations", label: "Integrations", href: "/dashboard/integrations" },
         ],
       },
       {

@@ -38,12 +38,12 @@ export async function createBusinessWithTemplate(opts: {
   await seedIndustryTemplates();
 
   const memberRole = opts.memberRole || "business_admin";
-  const isFreePlan = opts.plan === "free";
-  const plan = opts.plan || "trial";
-  const planStatus = opts.planStatus || (isFreePlan ? "active" : "trial");
-  const licenseStatus = isFreePlan ? "active" : "trial";
+  const plan = opts.plan || "free";
+  const isFreePlan = plan === "free";
+  const planStatus = opts.planStatus || "active";
+  const licenseStatus = "active";
   const isTrial = opts.isTrial !== undefined ? opts.isTrial : !isFreePlan;
-  const maxUsers = opts.maxUsers ?? (isFreePlan ? 2 : 5);
+  const maxUsers = opts.maxUsers ?? 1;
   const settings = (opts.settings || {
     signupMethod: "email",
     onboardingCompleted: false,
@@ -296,6 +296,15 @@ export async function ensureDefaultBusiness(userId: string): Promise<BusinessSum
       status: "active",
       portalKind: "customer",
       isDemo: false,
+      plan: "free",
+      planStatus: "active",
+      licenseStatus: "active",
+      isTrial: false,
+      isLocked: false,
+      trialDays: 0,
+      trialStartDate: null,
+      trialEndsAt: null,
+      maxUsers: 1,
       templateSlug: industryHint ? industryHint.toLowerCase().replace(/\s+/g, "_") : null,
       members: {
         create: {

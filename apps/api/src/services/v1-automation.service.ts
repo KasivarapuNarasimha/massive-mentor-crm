@@ -32,6 +32,36 @@ export async function triggerAutomation(
       `Unknown or unauthorized automationKey '${input.automationKey}'. Allowed keys: ${ALLOWED_AUTOMATION_KEYS.join(", ")}`
     );
   }
+
+  // Check plan entitlement for automation features
+  const biz = await prisma.business.findUnique({
+    where: { id: businessId },
+    select: { plan: true },
+  });
+  const plan = String(biz?.plan || "free").toLowerCase();
+  const isPaid = ["starter", "pro", "professional", "enterprise", "business"].some((k) =>
+    plan.includes(k)
+  );
+  if (!isPaid) {
+    const err: any = new Error(
+      "Workflow automation is not included on the Free plan. Upgrade to the Professional plan to unlock the complete automation engine."
+    );
+    err.code = "AUTOMATION_PLAN_REQUIRED";
+    err.statusCode = 403;
+    throw err;
+  }
+  if (
+    plan.includes("starter") &&
+    (autoKey.includes("scoring") || autoKey.includes("outreach"))
+  ) {
+    const err: any = new Error(
+      `AI-powered automation '${autoKey}' requires the Professional plan. Please upgrade to unlock.`
+    );
+    err.code = "AUTOMATION_PLAN_REQUIRED";
+    err.statusCode = 403;
+    throw err;
+  }
+
   // Idempotency check: if provided, check if execution already exists
   if (input.idempotencyKey) {
     const existing = await prisma.automationExecution.findUnique({

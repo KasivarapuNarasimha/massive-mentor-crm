@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useRef, useEffect, useCallback } from "react";
+import React, { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
@@ -29,6 +29,7 @@ import { emitTeamActivityFromNotification } from "@/lib/team-activity-events";
 import { TeamActivityToaster } from "@/components/team/TeamActivityToaster";
 import { installCapacitorBridge } from "@/lib/capacitor-bridge";
 import { ensureNativePushRegistration } from "@/lib/native-push";
+import { ProductTour } from "@/components/onboarding/ProductTour";
 
 /** Layout chrome heights — enterprise density (header ~56px) */
 const NAV_H = "3.5rem"; // 56px
@@ -160,6 +161,24 @@ const crmNavItems: NavItem[] = [
     icon: (
       <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
+      </svg>
+    ),
+  },
+  {
+    href: "/dashboard/communication/chat",
+    label: "Team Chat",
+    icon: (
+      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 11.5a8.38 8.38 0 01-.9 3.8 8.5 8.5 0 01-7.6 4.7 8.38 8.38 0 01-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 01-.9-3.8 8.5 8.5 0 014.7-7.6 8.38 8.38 0 013.8-.9h.5a8.48 8.48 0 018 8v.5z" />
+      </svg>
+    ),
+  },
+  {
+    href: "/dashboard/team-chat",
+    label: "Team Chat",
+    icon: (
+      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 11.5a8.38 8.38 0 01-.9 3.8 8.5 8.5 0 01-7.6 4.7 8.38 8.38 0 01-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 01-.9-3.8 8.5 8.5 0 014.7-7.6 8.38 8.38 0 013.8-.9h.5a8.48 8.48 0 018 8v.5z" />
       </svg>
     ),
   },
@@ -376,6 +395,21 @@ const SETTINGS_NAV: NavItem[] = [
       </svg>
     ),
   },
+  {
+    key: "settings:backups",
+    href: "/dashboard/backups",
+    label: "Backups",
+    icon: (
+      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeWidth={2}
+          d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4"
+        />
+      </svg>
+    ),
+  },
 ];
 
 const APPEARANCE_HREF = "/dashboard/settings/appearance";
@@ -538,6 +572,22 @@ const ERP_PHASE2_ITEMS: Array<NavItem & { moduleKey: string }> = [
       </svg>
     ),
   },
+  {
+    key: "erp:approvals",
+    href: "/dashboard/approvals",
+    label: "Approvals",
+    moduleKey: "approvals",
+    icon: (
+      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeWidth={2}
+          d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
+        />
+      </svg>
+    ),
+  },
 ];
 
 export function DashboardShell({ children }: { children: React.ReactNode }) {
@@ -549,6 +599,72 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   /** Desktop collapse — icons-only rail */
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [userWorkspaces, setUserWorkspaces] = useState<Array<{ id: string; name: string; role: string }>>([]);
+  const [workspacesLoaded, setWorkspacesLoaded] = useState(false);
+  const [currentWorkspaceId, setCurrentWorkspaceId] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    try {
+      return localStorage.getItem("massive_mentor_workspace_id");
+    } catch {
+      return null;
+    }
+  });
+
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    api.getWorkspaces(token).then((res) => {
+      if (cancelled) return;
+      setWorkspacesLoaded(true);
+      if (!res.success || !res.data?.workspaces) return;
+      const ws = res.data.workspaces;
+      setUserWorkspaces(ws);
+      if (typeof window !== "undefined") {
+        if (ws.length === 1) {
+          // Single-business user: safely select the only valid workspace
+          try {
+            localStorage.setItem("massive_mentor_workspace_id", ws[0].id);
+          } catch {}
+          setCurrentWorkspaceId(ws[0].id);
+        } else if (ws.length > 1) {
+          // Multi-business user: validate stored workspace against active memberships
+          const stored = localStorage.getItem("massive_mentor_workspace_id");
+          const isValid = stored && ws.some((w) => w.id === stored);
+          if (isValid) {
+            setCurrentWorkspaceId(stored);
+          } else {
+            // Missing, stale, or unauthorized: clear stored ID and require explicit selection
+            try {
+              localStorage.removeItem("massive_mentor_workspace_id");
+            } catch {}
+            setCurrentWorkspaceId(null);
+          }
+        }
+      }
+    }).catch(() => {
+      if (!cancelled) setWorkspacesLoaded(true);
+    });
+    return () => { cancelled = true; };
+  }, [token]);
+
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === "massive_mentor_workspace_id" && e.newValue && e.newValue !== currentWorkspaceId) {
+        window.location.reload();
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [currentWorkspaceId]);
+
+  const handleSwitchWorkspace = (businessId: string) => {
+    if (!businessId || businessId === currentWorkspaceId) return;
+    try {
+      localStorage.setItem("massive_mentor_workspace_id", businessId);
+      localStorage.removeItem("massive_mentor_workspace_role");
+    } catch {}
+    window.location.reload();
+  };
   const [notifications, setNotifications] = useState<
     Array<{
       id: string;
@@ -577,10 +693,67 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   const seenTeamActivityNotifIdsRef = useRef<Set<string>>(new Set());
   const teamActivityNotifPrimedRef = useRef(false);
 
+  const isSuperAdmin = user?.platformRole === "super_admin" || portal?.platformRole === "super_admin";
+
+  // Active role: preview role if switching/previewing, otherwise portal role, actual membership role, or user role
+  const activeRole = (
+    (portal?.canSwitchWorkspace && workspaceRole) ||
+    portal?.role ||
+    portal?.actualRole ||
+    user?.role ||
+    ""
+  ).toLowerCase();
+
+  const roleBadgeLabel = useMemo(() => {
+    // 1. Super Admin platform role
+    if (isSuperAdmin && (!workspaceRole || workspaceRole === "super_admin")) return "Super Admin";
+
+    // 2. Active role mapping (updates dynamically when workspace role is previewed)
+    if (activeRole === "ceo") return "CEO";
+    if (activeRole === "owner") return "Owner";
+    if (activeRole === "business_admin") return "Business Admin";
+    if (activeRole === "admin") return "Admin";
+    if (activeRole === "sales_manager" || activeRole === "manager") return "Sales Manager";
+    if (activeRole === "sales_executive") return "Sales Rep";
+    if (activeRole === "marketing") return "Marketing";
+    if (activeRole === "support" || activeRole === "support_executive") return "Support";
+    if (activeRole === "finance") return "Finance";
+    if (activeRole === "hr") return "HR";
+
+    // Fallback: format role string nicely
+    if (activeRole) {
+      return activeRole
+        .replace(/_/g, " ")
+        .replace(/\b\w/g, (c) => c.toUpperCase());
+    }
+
+    return null;
+  }, [isSuperAdmin, workspaceRole, activeRole]);
+
   // Reset manual expands when navigating so only the active sub-module stays open
   useEffect(() => {
     setManualExpandedSubs({});
   }, [pathname]);
+
+  // Handle tour auto-expansion requests
+  useEffect(() => {
+    const handleExpandForTour = () => {
+      setSidebarCollapsed(false);
+      setSidebarOpen(true);
+      setManualExpandedSubs({
+        crm: true,
+        sales: true,
+        marketing: true,
+        whatsapp: true,
+        finance: true,
+        erp: true,
+        operations: true,
+        settings: true,
+      });
+    };
+    window.addEventListener("expand-sidebar-for-tour", handleExpandForTour);
+    return () => window.removeEventListener("expand-sidebar-for-tour", handleExpandForTour);
+  }, []);
 
   const isActive = (href: string) => {
     if (href === "/dashboard" || href === "/dashboard/erp") return pathname === href;
@@ -976,6 +1149,35 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       }
     }
 
+    /**
+     * Restore core CRM modules (Clients, Notes, Documents, Assignments)
+     * for Sales roles strictly subject to their granted module permissions.
+     * Finance, ERP, Billing, and Admin settings remain strictly excluded.
+     */
+    const salesRoles = ["sales_manager", "sales_executive", "manager"];
+    if (salesRoles.includes(role)) {
+      const granted = portal.modules || [];
+      const salesAllowedHrefs = new Set([
+        "/dashboard/clients",
+        "/dashboard/notes",
+        "/dashboard/documents",
+        "/dashboard/assignments",
+      ]);
+      const catalog = [...navItems, ...crmNavItems];
+      for (const known of catalog) {
+        if (!salesAllowedHrefs.has(known.href)) continue;
+        if (seenRoutes.has(known.href)) continue;
+        if (!canAccessPath(known.href, granted, { loaded: true })) continue;
+        items.push({
+          key: `${rolePrefix}:mod:${known.href}`,
+          href: known.href,
+          label: known.label,
+          icon: known.icon || DEFAULT_ICON,
+        });
+        seenRoutes.add(known.href);
+      }
+    }
+
     // Do not inject Appearance into primary portal menus — it lives under Settings below.
     return items;
   })();
@@ -1069,10 +1271,22 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
         ? "nav-tasks"
         : item.href === "/dashboard/clients"
         ? "nav-clients"
+        : item.href === "/dashboard/meetings"
+        ? "nav-meetings"
+        : item.href === "/dashboard/marketing"
+        ? "nav-marketing"
+        : item.href === "/dashboard/whatsapp"
+        ? "nav-whatsapp"
         : item.href === "/dashboard/reports"
         ? "nav-reports"
-        : item.href === "/dashboard/ai-sales"
+        : item.href === "/dashboard/ai-sales" || item.href === "/dashboard/ai"
         ? "nav-ai-sales"
+        : item.href === "/dashboard/team"
+        ? "nav-teams"
+        : item.href === "/dashboard/finance"
+        ? "nav-finance"
+        : item.href === "/dashboard/erp"
+        ? "nav-erp"
         : item.href.startsWith("/dashboard/settings")
         ? "nav-settings"
         : undefined;
@@ -1139,14 +1353,27 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     if (Object.prototype.hasOwnProperty.call(manualExpandedSubs, subId)) {
       return !!manualExpandedSubs[subId];
     }
+    const isErpActive =
+      (pathname || "").startsWith("/dashboard/erp") ||
+      (pathname || "").startsWith("/dashboard/finance") ||
+      (pathname || "").startsWith("/dashboard/approvals");
+    if (isErpActive && subId.startsWith("erp-")) {
+      return true;
+    }
     return subId === activeSubModuleId;
   };
 
   const toggleSubModule = (subId: string) => {
     setManualExpandedSubs((prev) => {
+      const isErpActive =
+        (pathname || "").startsWith("/dashboard/erp") ||
+        (pathname || "").startsWith("/dashboard/finance") ||
+        (pathname || "").startsWith("/dashboard/approvals");
+      const defaultState =
+        subId === activeSubModuleId || (isErpActive && subId.startsWith("erp-"));
       const currently = Object.prototype.hasOwnProperty.call(prev, subId)
         ? !!prev[subId]
-        : subId === activeSubModuleId;
+        : defaultState;
       return { ...prev, [subId]: !currently };
     });
   };
@@ -1429,38 +1656,45 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
               <span className="sm:hidden text-primary font-bold">MM</span>
               <span className="hidden sm:inline">Massive Mentor</span>
             </Link>
-            {portal?.portalLabel ? (
-              <div className="hidden sm:block text-[10px] px-2 py-0.5 rounded border border-border bg-muted text-muted-foreground tracking-wide shrink-0 max-w-[160px] truncate font-medium">
-                {portal.portalLabel}
+            {roleBadgeLabel ? (
+              <div
+                className={`hidden sm:inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-md border tracking-wide shrink-0 font-medium ${
+                  isSuperAdmin
+                    ? "bg-purple-500/15 border-purple-500/30 text-purple-600 dark:text-purple-300 font-bold"
+                    : "bg-slate-100 border-slate-200 text-slate-800 dark:bg-muted dark:border-border dark:text-foreground"
+                }`}
+                data-testid="user-role-badge"
+              >
+                <span className="text-slate-400 dark:text-muted-foreground text-[10px] font-normal uppercase tracking-wider">Role</span>
+                <span className="font-semibold">{roleBadgeLabel}</span>
               </div>
-            ) : (
-              <div className="hidden sm:block text-[10px] px-2 py-0.5 rounded border border-border bg-muted text-muted-foreground tracking-wide shrink-0 font-medium">
-                CRM
-              </div>
-            )}
+            ) : null}
             {/* Live plan / license badge — real customers only (hidden in Demo Mode) */}
             {!isDemoMode ? (
               <div
-                className={`hidden md:inline-flex items-center gap-1.5 text-[10px] px-2 py-0.5 rounded border tracking-wide shrink-0 font-semibold capitalize ${
+                className={`hidden md:inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-md border tracking-wide shrink-0 font-medium ${
                   !accessKnown || planLoading
                     ? "border-border bg-muted text-muted-foreground"
-                    : isTrial
-                    ? "mm-badge-primary"
-                    : planStatus === "suspended" || licenseStatus === "expired"
-                      ? "mm-badge-danger"
-                      : "mm-badge-primary"
+                    : String(plan || "").toLowerCase() === "free"
+                      ? "bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-500/15 dark:border-emerald-500/30 dark:text-emerald-300"
+                      : isTrial
+                        ? "bg-blue-50 border-blue-200 text-blue-800 dark:bg-blue-500/15 dark:border-blue-500/30 dark:text-blue-300"
+                        : "bg-slate-50 border-slate-200 text-slate-800 dark:bg-muted/60 dark:border-border dark:text-foreground"
                 }`}
                 data-testid="plan-badge"
                 title={`Plan: ${plan || "—"} · Status: ${planStatus || "—"} · License: ${licenseStatus || "—"}`}
               >
-                <span>
+                <span className="text-slate-400 dark:text-muted-foreground text-[10px] font-normal uppercase tracking-wider">Plan</span>
+                <span className="font-bold">
                   {!accessKnown || planLoading
                     ? "…"
-                    : isTrial
-                      ? "Trial"
-                      : plan || "Plan"}
+                    : String(plan || "").toLowerCase() === "free"
+                      ? "Free"
+                      : isTrial
+                        ? "Trial"
+                        : (plan ? plan.charAt(0).toUpperCase() + plan.slice(1).toLowerCase() : "Plan")}
                 </span>
-                {accessKnown && licenseStatus ? (
+                {accessKnown && licenseStatus && String(plan || "").toLowerCase() !== "free" ? (
                   <span className="opacity-70 font-normal normal-case">· {licenseStatus}</span>
                 ) : null}
               </div>
@@ -1478,7 +1712,38 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
             {/* System status — reuses cached health probe (no extra requests) */}
             <SystemStatusIndicator />
 
-            {/* Business Admin: Role workspace switcher — entire portal (menu, KPIs, AI, permissions) */}
+            {/* Multi-business workspace switcher when user belongs to multiple organizations */}
+            {userWorkspaces.length > 1 && (
+              <div className="flex items-center gap-1.5">
+                <label
+                  htmlFor="tenant-workspace-select"
+                  className="text-[10px] uppercase tracking-wider text-muted-foreground hidden lg:block"
+                >
+                  Workspace
+                </label>
+                <select
+                  id="tenant-workspace-select"
+                  value={currentWorkspaceId || ""}
+                  onChange={(e) => handleSwitchWorkspace(e.target.value)}
+                  className="bg-card border border-primary/50 text-foreground rounded-md px-2 py-1.5 text-xs font-medium max-w-[150px] lg:max-w-[200px] focus:outline-none focus:border-primary min-h-8"
+                  title="Switch company workspace"
+                  aria-label="Select company workspace"
+                >
+                  {!currentWorkspaceId && (
+                    <option value="" disabled>
+                      -- Select Workspace --
+                    </option>
+                  )}
+                  {userWorkspaces.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name} ({w.role.replace(/_/g, " ")})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {/* Workspace role switcher preview for authorized administrators */}
             {portal?.canSwitchWorkspace && (
               <div className="hidden md:flex items-center gap-1.5">
                 <label
@@ -1689,6 +1954,22 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                   type="button"
                   onClick={() => {
                     setUserMenuOpen(false);
+                    if (typeof window !== "undefined") {
+                      window.dispatchEvent(new CustomEvent("restart-product-tour"));
+                    }
+                  }}
+                  className="w-full text-left flex items-center gap-2 px-4 py-2.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-ring transition-colors"
+                  role="menuitem"
+                  data-testid="restart-tour"
+                >
+                  <span className="text-sm">🎯</span>
+                  Product Tour
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUserMenuOpen(false);
                     logout({ redirect: true });
                   }}
                   className="w-full text-left px-4 py-2.5 text-destructive hover:bg-muted focus-visible:bg-muted focus-ring transition-colors"
@@ -1782,7 +2063,9 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
               </div>
               {portal && !sidebarCollapsed && (
                 <div className="mb-2.5 px-2.5 py-2 rounded-md bg-background-secondary border border-border text-[11px] text-muted-foreground">
-                  <div className="text-foreground font-medium truncate">{portal.businessName || portal.portalLabel}</div>
+                  <div className="text-foreground font-medium truncate">
+                    {portal.businessName || (roleBadgeLabel ? `${roleBadgeLabel} Workspace` : "Workspace")}
+                  </div>
                   <div className="mt-0.5 truncate text-muted-foreground capitalize">
                     {portal.role?.replace(/_/g, " ")}
                   </div>
@@ -1881,7 +2164,34 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
 
         {/* Main content — starts below fixed chrome; pages use PageShell for title/KPI spacing */}
         <main className="flex-1 min-w-0 w-full max-w-[1600px] mx-auto bg-background overflow-x-hidden lg:pl-0 pb-[max(1rem,env(safe-area-inset-bottom))] md:pb-4 mb-[4rem] md:mb-0">
-          {routeFeature && FEATURE_MIN_TIER[routeFeature] ? (
+          {userWorkspaces.length > 1 && !currentWorkspaceId && workspacesLoaded ? (
+            <div className="min-h-[60vh] flex items-center justify-center p-6">
+              <div className="max-w-md w-full bg-card border border-border rounded-xl p-6 shadow-lg text-center space-y-4">
+                <div className="w-12 h-12 rounded-full bg-primary/10 text-primary mx-auto flex items-center justify-center font-bold text-lg">
+                  🏢
+                </div>
+                <h2 className="text-xl font-semibold text-foreground">Select a Company Workspace</h2>
+                <p className="text-sm text-muted-foreground">
+                  You belong to multiple company workspaces. Please select which workspace you want to access:
+                </p>
+                <div className="space-y-2 pt-2">
+                  {userWorkspaces.map((w) => (
+                    <button
+                      key={w.id}
+                      type="button"
+                      onClick={() => handleSwitchWorkspace(w.id)}
+                      className="w-full flex items-center justify-between p-3 rounded-lg border border-border hover:border-primary hover:bg-primary/5 transition text-left text-sm font-medium"
+                    >
+                      <span className="font-semibold text-foreground">{w.name}</span>
+                      <span className="text-xs px-2 py-0.5 rounded bg-muted text-muted-foreground capitalize">
+                        {w.role.replace(/_/g, " ")}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          ) : routeFeature && FEATURE_MIN_TIER[routeFeature] ? (
             <FeatureGate feature={routeFeature}>{children}</FeatureGate>
           ) : (
             children
@@ -1945,6 +2255,9 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           </button>
         </div>
       </nav>
+
+      {/* Global Interactive Product Tour */}
+      <ProductTour />
     </div>
     </>
   );

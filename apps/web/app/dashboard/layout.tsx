@@ -8,6 +8,7 @@ import { PortalProvider } from "@/lib/portal-context";
 import { PlanProvider } from "@/lib/plan-context";
 import { AiQuotaModalProvider } from "@/lib/ai-quota-modal-context";
 import { ModuleGate } from "@/components/permissions/ModuleGate";
+import { TeamChatProvider } from "@/components/team-chat/TeamChatProvider";
 import { api } from "@/lib/api";
 
 export default function DashboardLayout({
@@ -126,9 +127,11 @@ export default function DashboardLayout({
     <PortalProvider>
       <PlanProvider>
         <AiQuotaModalProvider>
-          <DashboardShell>
-            <ModuleGate>{children}</ModuleGate>
-          </DashboardShell>
+          <TeamChatProvider>
+            <DashboardShell>
+              <ModuleGate>{children}</ModuleGate>
+            </DashboardShell>
+          </TeamChatProvider>
         </AiQuotaModalProvider>
       </PlanProvider>
     </PortalProvider>

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import Script from "next/script";
 import Link from "next/link";
 import { useAuth } from "@/lib/auth-context";
-import { api } from "@/lib/api";
+import { api, type IntegrationSubscriptionsSummary } from "@/lib/api";
 import { toast } from "sonner";
 import { formatCurrency } from "@/lib/currency";
 import { PageShell } from "@/components/ui/PageShell";
@@ -284,12 +284,39 @@ export default function BillingPage() {
   const { token, user } = useAuth();
   const { refresh: refreshPlan } = usePlan();
   const [data, setData] = useState<Overview | null>(null);
+  const [integrationSummary, setIntegrationSummary] = useState<IntegrationSubscriptionsSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [busyCode, setBusyCode] = useState<string | null>(null);
   const [coupon, setCoupon] = useState("");
   const [cycle, setCycle] = useState<BillingCycleFilter>("monthly");
-  const [userCounts, setUserCounts] = useState<{ starter: number | ""; professional: number | "" }>({ starter: "", professional: "" });
+  const [userCounts, setUserCounts] = useState<{ starter: number | ""; professional: number | "" }>({
+    starter: 3,
+    professional: 10,
+  });
   const [confirm, setConfirm] = useState<CheckoutConfirm | null>(null);
+  const [enableAutoPay, setEnableAutoPay] = useState(false);
+  const [mandateData, setMandateData] = useState<{
+    saasRecurring: {
+      razorpaySubscriptionId?: string;
+      planKey?: string;
+      quantity?: number;
+      mandateStatus?: string;
+      authorizedAt?: string;
+      renewalDate?: string;
+    } | null;
+    plan?: string | null;
+    planStatus?: string | null;
+    subscriptionEndsAt?: string | null;
+    autoRenew?: boolean;
+    addons?: Array<{
+      provider: string;
+      status: string;
+      autoRenew: boolean;
+      renewalDate: string | null;
+      recurring: Record<string, unknown> | null;
+    }>;
+  } | null>(null);
+  const [cancellingMandate, setCancellingMandate] = useState(false);
   const [uiMode, setUiMode] = useState<UiMode>("main");
   const [success, setSuccess] = useState<PaySuccess | null>(null);
   const [failure, setFailure] = useState<PayFailure | null>(null);
@@ -301,19 +328,47 @@ export default function BillingPage() {
   const load = useCallback(async () => {
     if (!token) return;
     setLoading(true);
-    const res = await api.get<Overview>("/billing/overview", token);
+    const [res, subRes, mandateRes] = await Promise.all([
+      api.get<Overview>("/billing/overview", token),
+      api.getIntegrationSubscriptions(token),
+      api.getRecurringMandateStatus(token),
+    ]);
     if (res.success && res.data) {
       setData(res.data);
       const currentCycle =
         planCycle(res.data.business?.plan, res.data.business?.currentPlan?.billingCycle) || null;
       if (currentCycle) setCycle(currentCycle);
     } else toast.error(res.error || "Failed to load billing");
+    if (subRes.success && subRes.data?.summary) {
+      setIntegrationSummary(subRes.data.summary);
+    }
+    if (mandateRes.success && mandateRes.data) {
+      setMandateData(mandateRes.data);
+    }
     setLoading(false);
   }, [token]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const tierParam = params.get("tier");
+      const usersParam = params.get("users");
+      if (usersParam) {
+        const u = parseInt(usersParam, 10);
+        if (!isNaN(u) && u >= 1) {
+          if (tierParam === "starter") {
+            setUserCounts((prev) => ({ ...prev, starter: Math.min(500, u) }));
+          } else {
+            setUserCounts((prev) => ({ ...prev, professional: Math.min(500, u) }));
+          }
+        }
+      }
+    }
+  }, []);
 
   // Focus trap helpers for modals
   useEffect(() => {
@@ -527,6 +582,123 @@ export default function BillingPage() {
     rzp.open();
   };
 
+  const runMandateCheckout = async (planCode: string, userCount: number) => {
+    if (!token) return;
+    if (!data?.razorpayEnabled) {
+      toast.error("Online payments are not configured. Contact sales.");
+      return;
+    }
+    if (!window.Razorpay) {
+      setFailure({
+        reason: "Razorpay SDK not loaded. Refresh and try again.",
+        planCode,
+      });
+      setUiMode("failure");
+      setBusyCode(null);
+      setConfirm(null);
+      return;
+    }
+
+    setBusyCode(planCode);
+    const mandateRes = await api.createRecurringMandate(
+      {
+        type: "saas_subscription",
+        planCode,
+        userCount,
+      },
+      token
+    );
+
+    if (!mandateRes.success || !mandateRes.data) {
+      setFailure({
+        reason: mandateRes.error || "Could not initialize recurring mandate",
+        planCode,
+      });
+      setUiMode("failure");
+      setBusyCode(null);
+      setConfirm(null);
+      return;
+    }
+
+    const mandate = mandateRes.data;
+    setConfirm(null);
+
+    const rzp = new window.Razorpay({
+      key: mandate.keyId,
+      subscription_id: mandate.subscriptionId,
+      name: "Massive Mentor CRM",
+      description: `${mandate.planName} AutoPay Mandate`,
+      prefill: {
+        name: user?.name || "",
+        email: user?.email || "",
+      },
+      theme: { color: "#7c3aed" },
+      handler: async (response: {
+        razorpay_payment_id: string;
+        razorpay_subscription_id: string;
+        razorpay_signature: string;
+      }) => {
+        setBusyCode(planCode);
+        const verify = await api.verifyRecurringMandate(
+          {
+            razorpaySubscriptionId: response.razorpay_subscription_id,
+            razorpayPaymentId: response.razorpay_payment_id,
+            razorpaySignature: response.razorpay_signature,
+          },
+          token
+        );
+
+        if (verify.success) {
+          setSuccess({
+            planName: mandate.planName,
+            amount: verify.data?.amount ?? mandate.totalMonthlyRupees ?? mandate.totalMonthlyPaise / 100,
+            currency: "INR",
+            invoiceNumber: verify.data?.invoiceNumber || null,
+            paymentId: response.razorpay_payment_id,
+          });
+          setUiMode("success");
+          setBusyCode(null);
+          void load();
+          void refreshPlan();
+          void import("@/lib/data-events").then(({ emitDataChanged }) => {
+            emitDataChanged({ module: "billing", action: "update" });
+          });
+        } else {
+          setFailure({
+            reason: verify.error || "Recurring mandate verification failed",
+            planCode,
+          });
+          setUiMode("failure");
+          setBusyCode(null);
+        }
+      },
+      modal: {
+        ondismiss: () => setBusyCode(null),
+      },
+    });
+
+    rzp.open();
+  };
+
+  const handleCancelSaasMandate = async () => {
+    if (!token) return;
+    const ok = window.confirm(
+      "Are you sure you want to cancel AutoPay? Your subscription will remain active until the end of the current billing cycle, but will not renew automatically."
+    );
+    if (!ok) return;
+
+    setCancellingMandate(true);
+    const res = await api.cancelRecurringMandate({ type: "saas_subscription" }, token);
+    if (res.success) {
+      toast.success("AutoPay cancelled. Access remains active through current billing period.");
+      void load();
+      void refreshPlan();
+    } else {
+      toast.error(res.error || "Failed to cancel AutoPay");
+    }
+    setCancellingMandate(false);
+  };
+
   const openServerPreview = async (plan: Plan, purpose: string, userCount: number) => {
     if (!token) return;
     if (isEnterprisePlan(plan.code, plan.name)) return;
@@ -549,6 +721,7 @@ export default function BillingPage() {
       return;
     }
     const priced = preview.data;
+    setEnableAutoPay(false);
     setConfirm({
       plan,
       purpose: priced.purpose || purpose,
@@ -590,7 +763,7 @@ export default function BillingPage() {
   const biz = data?.business;
   const access = data?.access;
   const hasActivePaidSub =
-    (!access?.isTrial && biz?.plan !== "trial") ||
+    (!access?.isTrial && biz?.plan !== "trial" && biz?.plan !== "free") ||
     (data?.payments || []).some((p) => p.status === "paid" || p.status === "captured");
 
   const filteredPlans = useMemo(() => {
@@ -889,6 +1062,16 @@ export default function BillingPage() {
               >
                 {biz?.isLocked ? "⚠" : "✓"} {statusLabel}
               </span>
+              {mandateData?.saasRecurring?.mandateStatus === "active" && (
+                <span className="mm-badge text-violet-700 bg-violet-500/10 border-violet-500/30 dark:text-violet-300">
+                  AutoPay Active
+                </span>
+              )}
+              {mandateData?.saasRecurring?.mandateStatus === "cancelled" && (
+                <span className="mm-badge text-amber-700 bg-amber-500/10 border-amber-500/30 dark:text-amber-300">
+                  AutoPay Cancelled (Access through period)
+                </span>
+              )}
               {access?.isTrial && trialDaysLeft != null && (
                 <span className="mm-badge-warning">
                   {trialDaysLeft} day{trialDaysLeft === 1 ? "" : "s"} trial remaining
@@ -897,6 +1080,16 @@ export default function BillingPage() {
               <span className="mm-badge">
                 Renewal {renewalDisplay}
               </span>
+              {mandateData?.saasRecurring?.mandateStatus === "active" && (
+                <button
+                  type="button"
+                  disabled={cancellingMandate}
+                  onClick={() => void handleCancelSaasMandate()}
+                  className="text-xs text-muted-foreground hover:text-red-500 underline ml-2 transition-colors"
+                >
+                  {cancellingMandate ? "Cancelling AutoPay…" : "Cancel AutoPay"}
+                </button>
+              )}
             </div>
             <p className="mt-3 max-w-xl mm-secondary leading-relaxed">
               Manage your subscription, compare packages, and upgrade when your team is ready to
@@ -1444,6 +1637,76 @@ export default function BillingPage() {
         )}
       </section>
 
+      {/* Integration Add-ons section */}
+      <section className="mb-10" aria-labelledby="integrations-addon-heading">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
+          <div>
+            <h2 id="integrations-addon-heading" className="text-xl font-semibold tracking-tight text-foreground">
+              Integration Add-ons
+            </h2>
+            <p className="text-sm text-muted-foreground mt-0.5">
+              Independent communication channels and third-party integrations (₹599/mo + 18% GST each).
+            </p>
+          </div>
+          <Link
+            href="/dashboard/integrations?tab=billing"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary hover:underline"
+          >
+            Manage Integration Add-ons →
+          </Link>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-4">
+          <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
+            <div className="text-xs font-medium text-muted-foreground">Active Add-on Channels</div>
+            <div className="text-2xl font-bold text-foreground mt-1">
+              {integrationSummary ? integrationSummary.activeCount : 0}
+            </div>
+            <div className="text-[11px] text-muted-foreground mt-0.5">
+              {integrationSummary && integrationSummary.activeCount > 0 ? "Active subscriptions" : "No active add-ons"}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
+            <div className="text-xs font-medium text-muted-foreground">Monthly Subtotal</div>
+            <div className="text-2xl font-bold text-foreground mt-1">
+              ₹{integrationSummary ? Number(integrationSummary.monthlySubtotal).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "0.00"}
+            </div>
+            <div className="text-[11px] text-muted-foreground mt-0.5">₹599.00 / integration</div>
+          </div>
+
+          <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
+            <div className="text-xs font-medium text-muted-foreground">GST (18%)</div>
+            <div className="text-2xl font-bold text-foreground mt-1">
+              ₹{integrationSummary ? Number(integrationSummary.monthlyGst).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "0.00"}
+            </div>
+            <div className="text-[11px] text-muted-foreground mt-0.5">Statutory tax</div>
+          </div>
+
+          <div className="rounded-xl border border-primary/20 bg-primary/5 p-4 shadow-sm">
+            <div className="text-xs font-medium text-primary">Monthly Add-ons Total</div>
+            <div className="text-2xl font-bold text-foreground mt-1">
+              ₹{integrationSummary ? Number(integrationSummary.monthlyTotal).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "0.00"}
+            </div>
+            <div className="text-[11px] text-muted-foreground mt-0.5">Separate tenant billing</div>
+          </div>
+        </div>
+
+        {integrationSummary && integrationSummary.activeCount === 0 && (
+          <div className="rounded-xl border border-dashed border-border bg-card/40 p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+            <div className="text-xs text-muted-foreground">
+              Unlock automatic WhatsApp Business, Gmail, and coming social channels in the Integration Marketplace.
+            </div>
+            <Link
+              href="/dashboard/integrations?tab=marketplace"
+              className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 shrink-0"
+            >
+              Explore Marketplace
+            </Link>
+          </div>
+        )}
+      </section>
+
       {/* Payment history */}
       <section className="mb-10" aria-labelledby="payments-heading">
         <h2 id="payments-heading" className="text-xl font-semibold tracking-tight text-foreground mb-4">
@@ -1670,7 +1933,36 @@ export default function BillingPage() {
                   ))}
               </ul>
             </div>
-            <p className="mt-4 text-sm text-muted-foreground">Continue to secure Razorpay checkout?</p>
+            {/* AutoPay / Recurring Mandate Option */}
+            <div className="mt-4 rounded-lg border border-border/80 bg-muted/40 p-3.5 space-y-2">
+              <label className="flex items-start gap-3 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={enableAutoPay}
+                  onChange={(e) => setEnableAutoPay(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-border text-primary focus:ring-primary"
+                />
+                <div className="text-xs">
+                  <span className="font-semibold text-foreground">
+                    Enable AutoPay – Monthly Automatic Renewal
+                  </span>
+                  <p className="text-muted-foreground mt-0.5 leading-relaxed">
+                    Authorizes monthly automatic renewal via Razorpay Mandate. 24-hour advance pre-debit notice before each charge. Cancel anytime with 1 click.
+                  </p>
+                  {confirm.total > 15000 && enableAutoPay && (
+                    <p className="mt-1.5 text-amber-600 dark:text-amber-400 font-medium">
+                      Note: Per RBI e-mandate rules, recurring charges exceeding ₹15,000 require OTP step-up authentication.
+                    </p>
+                  )}
+                </div>
+              </label>
+            </div>
+
+            <p className="mt-4 text-sm text-muted-foreground">
+              {enableAutoPay
+                ? "Continue to set up Razorpay AutoPay mandate?"
+                : "Continue to secure Razorpay checkout?"}
+            </p>
             <div className="mt-6 flex flex-col-reverse sm:flex-row gap-2.5">
               <button
                 type="button"
@@ -1683,16 +1975,20 @@ export default function BillingPage() {
               <button
                 type="button"
                 disabled={!!busyCode}
-                onClick={() =>
-                  void runCheckout(confirm.plan.code, {
-                    purpose: confirm.purpose,
-                    userCount: confirm.userCount,
-                    shownAmountPaise: confirm.amountPaise,
-                  })
-                }
+                onClick={() => {
+                  if (enableAutoPay) {
+                    void runMandateCheckout(confirm.plan.code, confirm.userCount);
+                  } else {
+                    void runCheckout(confirm.plan.code, {
+                      purpose: confirm.purpose,
+                      userCount: confirm.userCount,
+                      shownAmountPaise: confirm.amountPaise,
+                    });
+                  }
+                }}
                 className="flex-1 min-h-9 rounded-md bg-primary text-sm font-semibold text-primary-foreground focus-ring button-active disabled:opacity-70"
               >
-                {busyCode ? "Please wait…" : "Continue"}
+                {busyCode ? "Please wait…" : enableAutoPay ? "Authorize AutoPay" : "Continue"}
               </button>
             </div>
           </div>

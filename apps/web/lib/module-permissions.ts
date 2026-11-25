@@ -9,6 +9,8 @@ export const ROUTE_MODULE: Record<string, string> = {
   "/dashboard/assignments": "leads",
   "/dashboard/media": "media",
   "/dashboard/whatsapp": "whatsapp",
+  "/dashboard/communication/chat": "team_chat",
+  "/dashboard/team-chat": "team_chat",
   "/dashboard/clients": "clients",
   "/dashboard/deals": "deals",
   "/dashboard/tasks": "tasks",
@@ -41,6 +43,7 @@ export const ROUTE_MODULE: Record<string, string> = {
   "/dashboard/profile": "profile",
   "/dashboard/settings/appearance": "appearance",
   "/dashboard/settings/custom-fields": "settings",
+  "/dashboard/settings/developer": "settings",
 };
 
 /** Longest-prefix module for a path */

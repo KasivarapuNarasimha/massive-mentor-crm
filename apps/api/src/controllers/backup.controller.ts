@@ -187,7 +187,7 @@ export async function platformUpsertSchedule(req: AuthenticatedRequest, res: Res
 
 function isBusinessAdminRole(role: string | undefined | null): boolean {
   const r = String(role || "").toLowerCase();
-  return ["business_admin", "admin", "owner", "super_admin"].includes(r);
+  return ["business_admin", "admin", "owner", "super_admin", "ceo"].includes(r);
 }
 
 export async function tenantListBackups(req: AuthenticatedRequest, res: Response) {
@@ -289,6 +289,10 @@ export async function tenantDownloadBackup(req: AuthenticatedRequest, res: Respo
   try {
     if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
     const tenant = await resolveTenantContext(req.user.id);
+    const actorRole = await resolveActorRole(req.user.id).catch(() => req.user?.role);
+    if (!isBusinessAdminRole(actorRole) && !isBusinessAdminRole(tenant.businessRole) && req.user.role !== "admin") {
+      return res.status(403).json({ success: false, error: "Business admin required" });
+    }
     const rec = await backup.getBackup(String(req.params.id));
     if (!rec || rec.businessId !== tenant.businessId) {
       return res.status(404).json({ success: false, error: "Not found" });

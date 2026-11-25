@@ -88,6 +88,7 @@ const SESSION_KEYS = [
   "massive_mentor_portal_home",
   "massive_mentor_dashboard_key",
   "massive_mentor_portal_key",
+  "massive_mentor_workspace_id",
 ];
 
 function clearSessionStorage() {
@@ -358,6 +359,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
 
       if (response.success && response.data) {
+        // Clear previous session storage before establishing new user session
+        clearSessionStorage();
+
         const { user: loggedInUser, token: authToken } = response.data;
 
         void nativeSetItem(TOKEN_KEY, authToken);
@@ -520,6 +524,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const establishSession = useCallback((authToken: string, sessionUser: User) => {
+    clearSessionStorage();
     void nativeSetItem(TOKEN_KEY, authToken);
     void nativeSetItem(USER_KEY, JSON.stringify(sessionUser));
     setToken(authToken);
