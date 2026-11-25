@@ -22,7 +22,9 @@ export const API_BASE_URL = (
   process.env.NEXT_PUBLIC_API_URL ||
   process.env.FRONTEND_API_URL ||
   "http://localhost:4000/api"
-).replace(/\/$/, "");
+)
+  .trim()
+  .replace(/\/+$/, "");
 
 /** Origin used for /health (strip trailing /api). */
 export function getApiOrigin(): string {
