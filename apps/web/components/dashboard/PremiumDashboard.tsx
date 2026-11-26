@@ -211,34 +211,66 @@ const QUICK_ACTIONS = [
   {
     href: "/dashboard/leads",
     label: "New Lead",
-    icon: "👤",
-    tone: "border-border bg-card",
+    kind: "lead",
   },
   {
     href: "/dashboard/deals",
     label: "New Deal",
-    icon: "💼",
-    tone: "border-border bg-card",
+    kind: "deal",
   },
   {
     href: "/dashboard/meetings",
     label: "Schedule Meeting",
-    icon: "📅",
-    tone: "border-border bg-card",
+    kind: "meeting",
   },
   {
     href: "/dashboard/ai-sales",
     label: "Generate Proposal",
-    icon: "✨",
-    tone: "border-border bg-card",
+    kind: "ai",
   },
   {
     href: "/dashboard/finance",
     label: "Create Invoice",
-    icon: "🧾",
-    tone: "border-border bg-card",
+    kind: "invoice",
   },
 ] as const;
+
+function renderQuickActionIcon(kind: string) {
+  switch (kind) {
+    case "lead":
+      return (
+        <svg className="h-3.5 w-3.5 text-muted-foreground group-hover:text-primary transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z" />
+        </svg>
+      );
+    case "deal":
+      return (
+        <svg className="h-3.5 w-3.5 text-muted-foreground group-hover:text-primary transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M21 13.255A23.931 23.931 0 0112 15c-3.183 0-6.22-.62-9-1.745M16 6V4a2 2 0 00-2-2h-4a2 2 0 00-2 2v2m4 6h.01M5 20h14a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+        </svg>
+      );
+    case "meeting":
+      return (
+        <svg className="h-3.5 w-3.5 text-muted-foreground group-hover:text-primary transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+        </svg>
+      );
+    case "ai":
+      return (
+        <svg className="h-3.5 w-3.5 text-muted-foreground group-hover:text-primary transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M13 10V3L4 14h7v7l9-11h-7z" />
+        </svg>
+      );
+    case "invoice":
+      return (
+        <svg className="h-3.5 w-3.5 text-muted-foreground group-hover:text-primary transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+        </svg>
+      );
+    default:
+      return null;
+  }
+}
 
 /**
  * Premium SaaS dashboard home — visual/UX only; uses existing APIs.
@@ -719,55 +751,58 @@ export function PremiumDashboard() {
     <div className="space-y-5 sm:space-y-6 overflow-x-hidden mm-page-enter">
       {/* 1. Welcome — compact enterprise header */}
       <section
-        className="mm-fade-up mm-dash-hero p-4 sm:p-5"
+        className="mm-fade-up rounded-xl border border-border/80 bg-card p-5 sm:p-6 shadow-[0_1px_3px_rgba(0,0,0,0.02)]"
         aria-labelledby="dash-welcome"
       >
         <div className="relative">
-          <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3">
+          <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
             <div className="min-w-0">
-              <p className="mm-section-label">Welcome back</p>
+              <div className="flex items-center gap-2 mb-1">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" aria-hidden />
+                <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+                  Workspace Overview
+                </span>
+              </div>
               <h1
                 id="dash-welcome"
-                className="mt-1 mm-page-title"
+                className="text-xl sm:text-2xl font-bold tracking-tight text-foreground"
               >
                 {greet}, {name}
               </h1>
-              <p className="mt-1 mm-secondary max-w-xl">
-                Here&apos;s the pulse of{" "}
-                <span className="text-foreground font-medium">{companyName}</span> for today.
+              <p className="mt-1 text-xs sm:text-sm text-muted-foreground max-w-xl">
+                Operational pulse of <span className="text-foreground font-medium">{companyName}</span> for today.
               </p>
             </div>
-            <div className="flex flex-wrap gap-2 shrink-0">
-              <span className="mm-dash-hero-chip">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border border-border/80 bg-background text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
                 <span className="h-1.5 w-1.5 rounded-full bg-primary" aria-hidden />
-                <span className="mm-dash-hero-chip-title">{companyName}</span>
+                <span className="font-semibold">{companyName}</span>
               </span>
               <span
-                className={`mm-dash-hero-chip font-semibold ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border ${
                   isDemoMode
-                    ? "border-sky-500/35 bg-sky-500/10 text-sky-800 dark:text-sky-200"
+                    ? "border-sky-500/30 bg-sky-500/5 text-sky-700 dark:text-sky-300"
                     : !accessKnown
-                      ? "border-border bg-muted text-muted-foreground"
+                      ? "border-border/80 bg-background text-muted-foreground"
                     : isTrial
-                      ? "border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-200"
-                      : "border-emerald-500/35 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200"
+                      ? "border-amber-500/30 bg-amber-500/5 text-amber-700 dark:text-amber-300"
+                      : "border-emerald-500/30 bg-emerald-500/5 text-emerald-700 dark:text-emerald-300"
                 }`}
               >
                 {isDemoMode
-                  ? "Demo · Sample data"
+                  ? "Demo Mode"
                   : !accessKnown
                     ? "Plan · …"
                     : `${isTrial ? "Trial" : "Plan"} · ${planLabel}`}
               </span>
-              <span className="mm-dash-hero-chip tabular-nums">{todayDateLabel}</span>
+              <span className="inline-flex items-center px-2.5 py-1 rounded-md text-xs font-medium border border-border/80 bg-background text-muted-foreground tabular-nums">
+                {todayDateLabel}
+              </span>
             </div>
           </div>
 
           {/* Global CRM feature search — same catalog as sidebar */}
-          <div className="mt-5 sm:mt-6 max-w-2xl">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground mb-2">
-              Search CRM
-            </p>
+          <div className="mt-5 max-w-2xl">
             <FeatureSearch
               size="lg"
               placeholder="Search CRM features, pages, actions…"
@@ -779,33 +814,39 @@ export function PremiumDashboard() {
           </div>
 
           {/* AI Executive Summary */}
-          <div className="mm-dash-hero-panel mt-6 p-4 sm:p-5">
-            <div className="flex items-center gap-2 mb-2">
-              <span
-                className="flex h-7 w-7 items-center justify-center rounded-md bg-accent border border-border text-primary"
-                aria-hidden
-              >
-                <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
-                </svg>
+          <div className="mt-5 rounded-lg border border-border/80 bg-muted/20 p-4 sm:p-5 relative overflow-hidden">
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <div className="flex items-center gap-2">
+                <span className="flex h-5 w-5 items-center justify-center rounded-md bg-primary/10 text-primary">
+                  <svg className="h-3 w-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
+                  </svg>
+                </span>
+                <h2 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-foreground/80">
+                  AI Executive Briefing
+                </h2>
+              </div>
+              <span className="text-[10px] text-muted-foreground font-mono uppercase tracking-wider">
+                Automated Synthesis
               </span>
-              <h2 className="text-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground">
-                AI Executive Summary
-              </h2>
             </div>
-            <p className="text-sm sm:text-[0.9375rem] text-muted-foreground leading-relaxed">
+            <p className="text-xs sm:text-[13px] text-muted-foreground leading-relaxed">
               {aiSummary}
             </p>
-            <div className="mt-4 grid grid-cols-2 lg:grid-cols-4 gap-2">
+            <div className="mt-3.5 grid grid-cols-2 lg:grid-cols-4 gap-2">
               {[
                 { label: "Active leads", value: (reports?.totalLeads ?? 0).toLocaleString() },
-                { label: "Deals", value: (reports?.totalDeals ?? deals.length).toLocaleString() },
-                { label: "Pipeline", value: formatCurrency(reports?.pipelineValue ?? 0, currency) },
+                { label: "Deals in flight", value: (reports?.totalDeals ?? deals.length).toLocaleString() },
+                { label: "Pipeline value", value: formatCurrency(reports?.pipelineValue ?? 0, currency) },
                 { label: "Tasks today", value: String(tasksToday.length || reports?.tasksDue || 0) },
               ].map((item) => (
-                <div key={item.label} className="mm-dash-hero-stat">
-                  <div className="mm-dash-hero-stat-label">{item.label}</div>
-                  <div className="mm-dash-hero-stat-value">{item.value}</div>
+                <div key={item.label} className="rounded-md border border-border/60 bg-card p-2.5 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+                  <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
+                    {item.label}
+                  </div>
+                  <div className="text-sm sm:text-base font-semibold tabular-nums text-foreground mt-0.5">
+                    {item.value}
+                  </div>
                 </div>
               ))}
             </div>
@@ -821,17 +862,15 @@ export function PremiumDashboard() {
         <h2 id="quick-actions-heading" className="sr-only">
           Quick actions
         </h2>
-        <div className="flex gap-2.5 overflow-x-auto pb-1 -mx-1 px-1 snap-x">
+        <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1 snap-x scrollbar-none">
           {QUICK_ACTIONS.map((a) => (
             <Link
               key={a.href + a.label}
               href={a.href}
-              className={`snap-start shrink-0 mm-card-hover flex items-center gap-2 rounded-md border ${a.tone} px-3 py-2 h-9 min-h-9 text-[13px] font-medium text-foreground focus-ring`}
+              className="group snap-start shrink-0 inline-flex items-center gap-2 rounded-lg border border-border/70 bg-card hover:bg-muted/40 hover:border-border text-foreground px-3 py-1.5 h-8 text-xs font-medium transition-all shadow-[0_1px_2px_rgba(0,0,0,0.02)] focus-ring active:scale-[0.98]"
             >
-              <span aria-hidden className="text-base">
-                {a.icon}
-              </span>
-              {a.label}
+              {renderQuickActionIcon(a.kind)}
+              <span>{a.label}</span>
             </Link>
           ))}
         </div>
@@ -1035,18 +1074,26 @@ export function PremiumDashboard() {
                   id="lead-assignment-heading"
                   className="mm-section-title flex items-center gap-2"
                 >
-                  Lead Assignment
+                  Lead Assignment & Workload
                 </h2>
                 <p className="mm-secondary mt-0.5">
-                  Live counts for your business — total, assigned, and per team member
+                  Live distribution across your team, workload balance, and unassigned backlog.
                 </p>
               </div>
-              <Link
-                href="/dashboard/leads"
-                className="text-xs font-semibold text-primary hover:text-primary-hover focus-ring rounded shrink-0"
-              >
-                Manage leads →
-              </Link>
+              <div className="flex items-center gap-3 shrink-0">
+                <Link
+                  href="/dashboard/assignments"
+                  className="text-xs font-medium text-muted-foreground hover:text-foreground focus-ring rounded"
+                >
+                  History →
+                </Link>
+                <Link
+                  href="/dashboard/leads"
+                  className="text-xs font-semibold text-primary hover:text-primary-hover focus-ring rounded"
+                >
+                  Manage leads →
+                </Link>
+              </div>
             </div>
 
             {loading && !assignmentSummary ? (
@@ -1057,80 +1104,218 @@ export function PremiumDashboard() {
               </div>
             ) : (
               <>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mb-4">
-                  <div className="rounded-md border border-border bg-card px-3.5 py-2.5">
-                    <div className="mm-kpi-label">Total Leads</div>
-                    <div className="text-xl font-semibold tabular-nums mt-1 text-foreground">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
+                  <div className="rounded-lg border border-border/70 bg-card p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">Total Leads</span>
+                      <span className="text-[10px] text-muted-foreground/70 font-mono">Workspace</span>
+                    </div>
+                    <div className="text-2xl font-bold tabular-nums mt-1 text-foreground">
                       {(assignmentSummary?.totalLeads ?? reports?.totalLeads ?? 0).toLocaleString()}
                     </div>
                   </div>
-                  <div className="rounded-md border border-border bg-card px-3.5 py-2.5">
-                    <div className="mm-kpi-label text-emerald-700 dark:text-emerald-400">Assigned Leads</div>
-                    <div className="text-xl font-semibold tabular-nums mt-1 text-foreground">
+                  <div className="rounded-lg border border-border/70 bg-card p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">Assigned Leads</span>
+                      <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+                        {assignmentSummary && assignmentSummary.totalLeads > 0
+                          ? `${Math.round(((assignmentSummary.assignedLeads ?? 0) / assignmentSummary.totalLeads) * 100)}% active`
+                          : "0%"}
+                      </span>
+                    </div>
+                    <div className="text-2xl font-bold tabular-nums mt-1 text-foreground">
                       {(assignmentSummary?.assignedLeads ?? 0).toLocaleString()}
                     </div>
                   </div>
-                  <div className="rounded-md border border-border bg-card px-3.5 py-2.5">
-                    <div className="mm-kpi-label text-amber-700 dark:text-amber-400">Unassigned Leads</div>
-                    <div className="text-xl font-semibold tabular-nums mt-1 text-foreground">
+                  <div className="rounded-lg border border-border/70 bg-card p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">Unassigned Leads</span>
+                      {(assignmentSummary?.unassignedLeads ?? 0) > 0 ? (
+                        <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
+                          Needs assignment
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-muted text-muted-foreground">
+                          Balanced
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-2xl font-bold tabular-nums mt-1 text-foreground">
                       {(assignmentSummary?.unassignedLeads ?? 0).toLocaleString()}
                     </div>
                   </div>
                 </div>
 
+                {/* Team Workload Distribution Bar */}
+                {assignmentSummary && assignmentSummary.totalLeads > 0 && (
+                  <div className="mb-4 p-3.5 rounded-lg border border-border/60 bg-muted/20">
+                    <div className="flex items-center justify-between text-xs mb-2">
+                      <span className="font-semibold text-foreground">Workload Distribution</span>
+                      <span className="text-muted-foreground text-[11px]">
+                        {assignmentSummary.assignedLeads} of {assignmentSummary.totalLeads} allocated
+                      </span>
+                    </div>
+                    <div className="h-2.5 w-full rounded-full bg-muted/80 overflow-hidden flex">
+                      {assignmentSummary.byMember.map((m, idx) => {
+                        const pct = Math.max(0, (m.count / assignmentSummary.totalLeads) * 100);
+                        if (pct <= 0) return null;
+                        const colors = [
+                          "bg-primary",
+                          "bg-indigo-500",
+                          "bg-teal-500",
+                          "bg-violet-500",
+                          "bg-amber-500",
+                          "bg-sky-500",
+                          "bg-emerald-500",
+                          "bg-rose-500",
+                        ];
+                        const bg = colors[idx % colors.length];
+                        return (
+                          <div
+                            key={m.userId || m.name}
+                            className={`h-full ${bg} transition-all duration-300 first:rounded-l-full last:rounded-r-full`}
+                            style={{ width: `${pct}%` }}
+                            title={`${m.name}: ${m.count} leads (${Math.round(pct)}%)`}
+                          />
+                        );
+                      })}
+                      {assignmentSummary.unassignedLeads > 0 && (
+                        <div
+                          className="h-full bg-muted-foreground/30 transition-all duration-300 last:rounded-r-full"
+                          style={{
+                            width: `${(assignmentSummary.unassignedLeads / assignmentSummary.totalLeads) * 100}%`,
+                          }}
+                          title={`Unassigned: ${assignmentSummary.unassignedLeads} leads`}
+                        />
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 mt-2.5 text-[11px] text-muted-foreground">
+                      {assignmentSummary.byMember.slice(0, 5).map((m, idx) => {
+                        const colors = [
+                          "bg-primary",
+                          "bg-indigo-500",
+                          "bg-teal-500",
+                          "bg-violet-500",
+                          "bg-amber-500",
+                          "bg-sky-500",
+                          "bg-emerald-500",
+                          "bg-rose-500",
+                        ];
+                        const bg = colors[idx % colors.length];
+                        const pct = Math.round((m.count / (assignmentSummary.totalLeads || 1)) * 100);
+                        return (
+                          <div key={m.userId || m.name} className="flex items-center gap-1.5">
+                            <span className={`h-2 w-2 rounded-full ${bg}`} />
+                            <span className="font-medium text-foreground">{m.name}</span>
+                            <span className="tabular-nums">({pct}%)</span>
+                          </div>
+                        );
+                      })}
+                      {assignmentSummary.unassignedLeads > 0 && (
+                        <div className="flex items-center gap-1.5">
+                          <span className="h-2 w-2 rounded-full bg-muted-foreground/40" />
+                          <span>Unassigned ({Math.round((assignmentSummary.unassignedLeads / assignmentSummary.totalLeads) * 100)}%)</span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* High Density Table */}
                 <div className="mm-table-wrap">
                   <table className="mm-table">
                     <thead>
                       <tr>
                         <th>Team Member</th>
+                        <th className="w-48">Workload Share</th>
                         <th className="text-right">Leads Assigned</th>
+                        <th className="text-right w-24">Action</th>
                       </tr>
                     </thead>
                     <tbody>
                       {(assignmentSummary?.byMember?.length ?? 0) === 0 ? (
                         <tr>
                           <td
-                            colSpan={2}
+                            colSpan={4}
                             className="px-4 py-6 text-center text-muted-foreground text-xs"
                           >
                             No leads assigned to team members yet
                           </td>
                         </tr>
                       ) : (
-                        assignmentSummary!.byMember.map((m) => (
-                          <tr
-                            key={m.userId || m.name}
-                            className="border-b border-border/60 last:border-0"
-                          >
-                            <td className="px-4 py-2.5">
-                              <Link
-                                href={`/dashboard/leads?assignedTo=${encodeURIComponent(m.userId || "")}`}
-                                className="font-medium text-foreground hover:text-primary focus-ring rounded"
-                              >
-                                {m.name}
-                              </Link>
-                              {m.email ? (
-                                <div className="text-[11px] text-muted-foreground truncate max-w-[220px]">
-                                  {m.email}
+                        assignmentSummary!.byMember.map((m) => {
+                          const assignedTotal = assignmentSummary?.assignedLeads || 1;
+                          const pct = Math.round((m.count / assignedTotal) * 100);
+                          const initials = (m.name || "U")
+                            .split(" ")
+                            .map((p) => p[0])
+                            .slice(0, 2)
+                            .join("")
+                            .toUpperCase();
+                          return (
+                            <tr
+                              key={m.userId || m.name}
+                              className="border-b border-border/60 last:border-0 hover:bg-muted/20 transition-colors"
+                            >
+                              <td className="px-4 py-2.5">
+                                <div className="flex items-center gap-2.5">
+                                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-muted border border-border/70 text-[11px] font-semibold text-foreground">
+                                    {initials}
+                                  </span>
+                                  <div className="min-w-0">
+                                    <Link
+                                      href={`/dashboard/leads?assignedTo=${encodeURIComponent(m.userId || "")}`}
+                                      className="font-medium text-foreground hover:text-primary focus-ring rounded truncate block text-sm"
+                                    >
+                                      {m.name}
+                                    </Link>
+                                    {m.email ? (
+                                      <div className="text-[11px] text-muted-foreground truncate max-w-[220px]">
+                                        {m.email}
+                                      </div>
+                                    ) : null}
+                                  </div>
                                 </div>
-                              ) : null}
-                            </td>
-                            <td className="px-4 py-2.5 text-right tabular-nums font-semibold">
-                              {m.count.toLocaleString()}
-                            </td>
-                          </tr>
-                        ))
+                              </td>
+                              <td className="px-4 py-2.5">
+                                <div className="flex items-center gap-2">
+                                  <div className="h-1.5 flex-1 rounded-full bg-muted overflow-hidden">
+                                    <div
+                                      className="h-full rounded-full bg-primary"
+                                      style={{ width: `${Math.min(100, pct)}%` }}
+                                    />
+                                  </div>
+                                  <span className="text-xs tabular-nums text-muted-foreground w-8 text-right font-medium">
+                                    {pct}%
+                                  </span>
+                                </div>
+                              </td>
+                              <td className="px-4 py-2.5 text-right tabular-nums font-semibold text-foreground">
+                                {m.count.toLocaleString()}
+                              </td>
+                              <td className="px-4 py-2.5 text-right">
+                                <Link
+                                  href={`/dashboard/leads?assignedTo=${encodeURIComponent(m.userId || "")}`}
+                                  className="text-xs font-medium text-primary hover:text-primary-hover focus-ring rounded"
+                                >
+                                  View →
+                                </Link>
+                              </td>
+                            </tr>
+                          );
+                        })
                       )}
                     </tbody>
                     <tfoot>
                       <tr className="border-t border-border bg-muted/20">
-                        <td className="px-4 py-2.5 font-semibold">Total (assigned)</td>
-                        <td className="px-4 py-2.5 text-right tabular-nums font-semibold">
+                        <td className="px-4 py-2.5 font-semibold text-foreground" colSpan={2}>Total (assigned)</td>
+                        <td className="px-4 py-2.5 text-right tabular-nums font-semibold text-foreground">
                           {(assignmentSummary?.assignedLeads ?? 0).toLocaleString()}
                         </td>
+                        <td className="px-4 py-2.5" />
                       </tr>
                       <tr className="border-t border-border/60">
-                        <td className="px-4 py-2 font-semibold text-muted-foreground">
+                        <td className="px-4 py-2 font-semibold text-muted-foreground" colSpan={2}>
                           Grand total (incl. unassigned)
                         </td>
                         <td className="px-4 py-2 text-right tabular-nums font-semibold text-muted-foreground">
@@ -1140,6 +1325,7 @@ export function PremiumDashboard() {
                             0
                           ).toLocaleString()}
                         </td>
+                        <td className="px-4 py-2" />
                       </tr>
                     </tfoot>
                   </table>
@@ -1414,53 +1600,68 @@ export function PremiumDashboard() {
 
       {/* 3. Sales Pipeline Kanban */}
       <section aria-labelledby="pipeline-heading">
-        <div className="flex items-center justify-between gap-3 mb-3">
-          <h2 id="pipeline-heading" className="text-lg font-semibold tracking-tight text-foreground">
-            Sales pipeline
-          </h2>
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3">
+          <div className="flex items-center gap-3">
+            <h2 id="pipeline-heading" className="text-base font-semibold tracking-tight text-foreground">
+              Sales Pipeline
+            </h2>
+            <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium border border-border/70 bg-card text-muted-foreground tabular-nums">
+              Total {formatCurrency(reports?.pipelineValue ?? pipeline.reduce((s, c) => s + c.value, 0), currency)}
+            </span>
+          </div>
           <Link
             href="/dashboard/deals"
             className="text-xs font-semibold text-primary hover:text-primary-hover focus-ring rounded"
           >
-            Open board →
+            Open pipeline board →
           </Link>
         </div>
-        <div className="flex gap-3 overflow-x-auto pb-2 -mx-1 px-1 snap-x">
-          {pipeline.map((col) => (
-            <div
-              key={col.key}
-              className="snap-start shrink-0 w-[140px] sm:w-[150px] rounded-md border border-border bg-card p-3 mm-card-hover"
-            >
-              <div className="flex items-center justify-between gap-1">
-                <span className="text-xs font-semibold text-muted-foreground">{col.label}</span>
-                <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-bold tabular-nums text-muted-foreground">
-                  {col.count}
-                </span>
+        <div className="flex gap-2.5 overflow-x-auto pb-2 -mx-1 px-1 snap-x scrollbar-none">
+          {pipeline.map((col) => {
+            const totalPipelineDeals = pipeline.reduce((s, c) => s + c.count, 0);
+            const dealPct = totalPipelineDeals > 0 ? (col.count / totalPipelineDeals) * 100 : 0;
+            const stageDotColors: Record<string, string> = {
+              lead: "bg-slate-400",
+              contacted: "bg-blue-500",
+              proposal: "bg-indigo-500",
+              negotiation: "bg-amber-500",
+              won: "bg-emerald-500",
+              lost: "bg-red-400",
+            };
+            const dotColor = stageDotColors[col.key.toLowerCase()] || "bg-primary";
+            const barColor =
+              col.key === "won"
+                ? "bg-emerald-500"
+                : col.key === "lost"
+                  ? "bg-red-400/80"
+                  : "bg-primary";
+
+            return (
+              <div
+                key={col.key}
+                className="snap-start shrink-0 w-[145px] sm:w-[160px] rounded-lg border border-border/70 bg-card p-3 shadow-[0_1px_2px_rgba(0,0,0,0.02)] hover:border-border transition-all"
+              >
+                <div className="flex items-center justify-between gap-1.5">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className={`h-2 w-2 rounded-full ${dotColor} shrink-0`} />
+                    <span className="text-xs font-medium text-foreground truncate">{col.label}</span>
+                  </div>
+                  <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-muted-foreground">
+                    {col.count}
+                  </span>
+                </div>
+                <div className="mt-2.5 text-sm sm:text-base font-semibold tabular-nums text-foreground truncate">
+                  {formatCurrency(col.value, currency)}
+                </div>
+                <div className="mt-2 h-1 rounded-full bg-muted overflow-hidden">
+                  <div
+                    className={`h-full rounded-full ${barColor}`}
+                    style={{ width: `${Math.min(100, dealPct)}%` }}
+                  />
+                </div>
               </div>
-              <div className="mt-3 text-base font-semibold tabular-nums text-foreground truncate">
-                {formatCurrency(col.value, currency)}
-              </div>
-              <div className="mt-2 h-1.5 rounded-full bg-muted overflow-hidden">
-                <div
-                  className={`h-full rounded-full ${
-                    col.key === "won"
-                      ? "bg-emerald-500"
-                      : col.key === "lost"
-                        ? "bg-red-500/70"
-                        : "bg-primary"
-                  }`}
-                  style={{
-                    width: `${Math.min(
-                      100,
-                      pipeline.reduce((s, c) => s + c.count, 0) > 0
-                        ? (col.count / pipeline.reduce((s, c) => s + c.count, 0)) * 100
-                        : 0
-                    )}%`,
-                  }}
-                />
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
         {deals.length === 0 && (
           <div className="mt-2 rounded-md border border-border bg-card">

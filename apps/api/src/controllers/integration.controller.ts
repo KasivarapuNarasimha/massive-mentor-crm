@@ -45,10 +45,10 @@ export async function configureIntegration(req: AuthenticatedRequest, res: Respo
       return res.json({ success: true, data: result });
     }
 
-    if (provider === "gmail" || provider === "google_calendar") {
+    if (provider === "gmail") {
       return res.status(400).json({
         success: false,
-        error: `${provider} is not enabled in this release. Use WhatsApp for messaging.`,
+        error: "Gmail is not enabled in this release. Use WhatsApp for messaging.",
       });
     }
 
@@ -139,11 +139,12 @@ export async function toggleIntegrationHandler(req: AuthenticatedRequest, res: R
 export async function sendWhatsApp(req: AuthenticatedRequest, res: Response) {
   try {
     if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
-    const { to, message, contactId, templateName, templateParams } = req.body;
+    const { to, message, contactId, templateName, templateParams, templateLanguage } = req.body;
     if (!to) return res.status(400).json({ success: false, error: "Recipient phone (to) is required" });
     const result = await sendWhatsAppMessage(req.user.id, to, message || "", {
       contactId,
       templateName,
+      templateLanguage,
       templateParams,
     });
     res.json({ success: true, data: result });
@@ -258,12 +259,149 @@ export async function createCalendarEventHandler(req: AuthenticatedRequest, res:
   try {
     if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
     const event = req.body;
+    if (!event || !event.title || !event.start) {
+      return res.status(400).json({ success: false, error: "title and start date are required" });
+    }
     const result = await createCalendarEvent(req.user.id, event);
     res.json({ success: true, data: result });
   } catch (error: unknown) {
-    res.status(501).json({
+    res.status(400).json({
       success: false,
-      error: error instanceof Error ? error.message : "Not implemented",
+      error: error instanceof Error ? error.message : "Failed to create calendar event",
+    });
+  }
+}
+
+export async function getGoogleCalendarAuthUrlHandler(req: AuthenticatedRequest, res: Response) {
+  try {
+    if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
+    const { getGoogleCalendarAuthUrl } = await import("../services/google-calendar.service.js");
+    const result = await getGoogleCalendarAuthUrl(req.user.id);
+    res.json({ success: true, data: result });
+  } catch (error: unknown) {
+    res.status(400).json({
+      success: false,
+      error: error instanceof Error ? error.message : "Failed to generate authorization URL",
+    });
+  }
+}
+
+export async function googleCalendarCallbackHandler(req: any, res: Response) {
+  const code = (req.query.code || req.body?.code) as string;
+  const state = (req.query.state || req.body?.state) as string;
+  const acceptsJson = req.headers.accept?.includes("application/json") || req.xhr;
+
+  try {
+    if (!code || !state) {
+      throw new Error("Missing authorization code or state parameter");
+    }
+
+    const { handleGoogleCalendarCallback } = await import("../services/google-calendar.service.js");
+    const currentUserId = req.user?.id;
+    const result = await handleGoogleCalendarCallback(code, state, { currentUserId });
+
+    if (acceptsJson) {
+      return res.json({ success: true, data: result });
+    }
+
+    const appUrl = (process.env.CUSTOMER_APP_URL || process.env.APP_URL || "https://crm.massivementor.in").replace(/\/$/, "");
+    return res.redirect(`${appUrl}/dashboard/integrations?google_calendar=connected&email=${encodeURIComponent(result.email)}`);
+  } catch (error: unknown) {
+    const errorMsg = error instanceof Error ? error.message : "Google Calendar authorization failed";
+    if (acceptsJson) {
+      return res.status(400).json({ success: false, error: errorMsg });
+    }
+    const appUrl = (process.env.CUSTOMER_APP_URL || process.env.APP_URL || "https://crm.massivementor.in").replace(/\/$/, "");
+    return res.redirect(`${appUrl}/dashboard/integrations?google_calendar=error&message=${encodeURIComponent(errorMsg)}`);
+  }
+}
+
+export async function getGoogleCalendarStatusHandler(req: AuthenticatedRequest, res: Response) {
+  try {
+    if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
+    const { getIntegration } = await import("../services/integration.service.js");
+    const row = await getIntegration(req.user.id, "google_calendar");
+
+    if (!row || !row.isActive || row.status !== "connected") {
+      return res.json({
+        success: true,
+        data: {
+          connected: false,
+          status: row?.status || "not_connected",
+          reconnectRequired: row?.status === "reconnect_required" || row?.status === "invalid_token",
+          lastValidatedAt: row?.lastValidatedAt || null,
+          lastError: row?.lastError || null,
+        },
+      });
+    }
+
+    const cfg = (row.config || {}) as Record<string, unknown>;
+    const rawScopes = typeof cfg.scopes === "string" ? cfg.scopes : "";
+    const hasCalendarScope =
+      rawScopes.includes("https://www.googleapis.com/auth/calendar.events") ||
+      rawScopes.includes("https://www.googleapis.com/auth/calendar");
+
+    if (!hasCalendarScope) {
+      return res.json({
+        success: true,
+        data: {
+          connected: false,
+          status: "reconnect_required",
+          reconnectRequired: true,
+          email: cfg.email || null,
+          scopes: rawScopes || null,
+          lastError: "Calendar events scope missing. Please reconnect and check the Calendar permission box on Google.",
+          lastValidatedAt: row.lastValidatedAt,
+        },
+      });
+    }
+
+    return res.json({
+      success: true,
+      data: {
+        connected: true,
+        status: row.status,
+        reconnectRequired: false,
+        email: cfg.email || null,
+        scopes: rawScopes || null,
+        lastValidatedAt: row.lastValidatedAt,
+      },
+    });
+  } catch (error: unknown) {
+    res.status(500).json({
+      success: false,
+      error: error instanceof Error ? error.message : "Failed to retrieve status",
+    });
+  }
+}
+
+export async function testGoogleCalendarConnectionHandler(req: AuthenticatedRequest, res: Response) {
+  try {
+    if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
+    const { testGoogleCalendarConnection } = await import("../services/google-calendar.service.js");
+    const result = await testGoogleCalendarConnection(req.user.id);
+    if (!result.ok) {
+      return res.status(400).json({ success: false, error: result.error, data: result });
+    }
+    res.json({ success: true, data: result });
+  } catch (error: unknown) {
+    res.status(500).json({
+      success: false,
+      error: error instanceof Error ? error.message : "Connection test failed",
+    });
+  }
+}
+
+export async function disconnectGoogleCalendarHandler(req: AuthenticatedRequest, res: Response) {
+  try {
+    if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
+    const { disconnectGoogleCalendar } = await import("../services/google-calendar.service.js");
+    const result = await disconnectGoogleCalendar(req.user.id);
+    res.json({ success: true, data: result });
+  } catch (error: unknown) {
+    res.status(500).json({
+      success: false,
+      error: error instanceof Error ? error.message : "Disconnection failed",
     });
   }
 }

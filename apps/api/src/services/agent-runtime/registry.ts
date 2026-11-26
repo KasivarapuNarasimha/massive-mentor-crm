@@ -23,6 +23,7 @@ export const MARKETING_AGENT_MANIFEST: AgentManifest = {
     "mock_ads_simulate",
     "draft_revenue_email",
     "priority_focus_today",
+    "synthesize_multilingual_speech",
   ],
   maxSteps: 15,
   autoApproveCeilingInr: 500.0,
@@ -62,6 +63,7 @@ export const SALES_AGENT_MANIFEST: AgentManifest = {
     "log_customer_objection",
     "formulate_negotiation_strategy",
     "draft_quotation_revision",
+    "synthesize_multilingual_speech",
   ],
   maxSteps: 15,
   autoApproveCeilingInr: 500.0,
@@ -87,6 +89,7 @@ export const OPERATIONS_AGENT_MANIFEST: AgentManifest = {
     "create_onboarding_plan",
     "track_onboarding_progress",
     "update_onboarding_milestone",
+    "synthesize_multilingual_speech",
   ],
   maxSteps: 15,
   autoApproveCeilingInr: 500.0,
@@ -112,6 +115,7 @@ export const SUPPORT_AGENT_MANIFEST: AgentManifest = {
     "track_customer_health",
     "identify_pending_issues",
     "recommend_retention_actions",
+    "synthesize_multilingual_speech",
   ],
   maxSteps: 15,
   autoApproveCeilingInr: 500.0,
@@ -151,6 +155,7 @@ export const AI_CRO_AGENT_MANIFEST: AgentManifest = {
     "analyze_churn_and_retention",
     "detect_business_bottlenecks",
     "dispatch_revenue_intelligence_brief",
+    "synthesize_multilingual_speech",
   ],
   maxSteps: 15,
   autoApproveCeilingInr: 500.0,
@@ -174,6 +179,7 @@ export const DEMO_AGENT_MANIFEST: AgentManifest = {
     "create_task",
     "create_note",
     "priority_focus_today",
+    "synthesize_multilingual_speech",
   ],
   maxSteps: 10,
   autoApproveCeilingInr: 500.0,
@@ -197,6 +203,7 @@ export const NEGOTIATION_AGENT_MANIFEST: AgentManifest = {
     "create_note",
     "create_task",
     "priority_focus_today",
+    "synthesize_multilingual_speech",
   ],
   maxSteps: 10,
   autoApproveCeilingInr: 500.0,
@@ -220,6 +227,7 @@ export const CUSTOMER_ONBOARDING_AGENT_MANIFEST: AgentManifest = {
     "complete_task",
     "create_note",
     "priority_focus_today",
+    "synthesize_multilingual_speech",
   ],
   maxSteps: 12,
   autoApproveCeilingInr: 500.0,
@@ -244,6 +252,7 @@ export const CUSTOMER_SUCCESS_AGENT_MANIFEST: AgentManifest = {
     "update_task",
     "create_meeting",
     "priority_focus_today",
+    "synthesize_multilingual_speech",
   ],
   maxSteps: 12,
   autoApproveCeilingInr: 500.0,
@@ -270,6 +279,7 @@ export const REVENUE_INTELLIGENCE_AGENT_MANIFEST: AgentManifest = {
     "create_task",
     "create_note",
     "priority_focus_today",
+    "synthesize_multilingual_speech",
   ],
   maxSteps: 20,
   autoApproveCeilingInr: 500.0,
@@ -306,6 +316,7 @@ export class AgentToolRegistry {
     this.registerDemoAndNegotiationTools();
     this.registerOnboardingAndCustomerSuccessTools();
     this.registerRevenueIntelligenceTools();
+    this.registerMultilingualVoiceTools();
   }
 
   public static getInstance(): AgentToolRegistry {
@@ -3217,6 +3228,72 @@ export class AgentToolRegistry {
     this.tools.set(analyzeChurnAndRetentionTool.name, analyzeChurnAndRetentionTool);
     this.tools.set(detectBusinessBottlenecksTool.name, detectBusinessBottlenecksTool);
     this.tools.set(dispatchRevenueIntelligenceBriefTool.name, dispatchRevenueIntelligenceBriefTool as AgentToolDef);
+  }
+
+  /**
+   * Registers Shared Multilingual Voice Synthesis Tool for all 10 agents
+   */
+  private registerMultilingualVoiceTools() {
+    const synthesizeVoiceTool: AgentToolDef = {
+      name: "synthesize_multilingual_speech",
+      description:
+        "Synthesize spoken audio for customer walkthroughs and updates in English, Hindi, or Telugu using the shared Monika Sogam voice",
+      category: "comms",
+      risk: "low",
+      isExternalAction: false,
+      isFinancialCommitment: false,
+      schema: z.object({
+        text: z.string().min(1, "Text is required for speech synthesis"),
+        language: z.enum(["en", "hi", "te", "auto"]).optional().default("auto"),
+        contactId: z.string().optional(),
+        customerContext: z.string().optional(),
+      }),
+      execute: async (ctx: AgentExecutionContext, args: any): Promise<ExecuteResult> => {
+        const { getVoiceService } = await import("../voice/voice.service.js");
+        const { MultilingualEngine } = await import("../multilingual/language-engine.service.js");
+
+        let targetLang = args.language;
+        if (!targetLang || targetLang === "auto") {
+          const detected = MultilingualEngine.detectLanguage(args.text);
+          targetLang = detected.detectedLanguage;
+        }
+
+        const voiceService = getVoiceService();
+        const res = await voiceService.synthesize({
+          text: args.text,
+          language: targetLang,
+        });
+
+        if (args.contactId) {
+          await MultilingualEngine.persistCustomerLanguage({
+            contactId: args.contactId,
+            businessId: ctx.businessId,
+            userId: ctx.userId,
+            language: targetLang,
+          });
+        }
+
+        return {
+          message: `Speech synthesized in ${String(targetLang).toUpperCase()} (${res.characterCount} characters, ${res.durationMs ?? 0}ms).`,
+          data: {
+            language: targetLang,
+            characterCount: res.characterCount,
+            durationMs: res.durationMs,
+            voiceId: res.voiceId,
+            modelId: res.modelId,
+            audioBase64: res.audio.toString("base64"),
+            audioContentType: res.contentType,
+          },
+          fields: [
+            { label: "Language", value: String(targetLang).toUpperCase() },
+            { label: "Voice", value: "Monika Sogam" },
+            { label: "Characters", value: String(res.characterCount) },
+          ],
+        };
+      },
+    };
+
+    this.tools.set(synthesizeVoiceTool.name, synthesizeVoiceTool);
   }
 
   public getTool(name: string): AgentToolDef | undefined {

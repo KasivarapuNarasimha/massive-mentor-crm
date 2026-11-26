@@ -47,6 +47,8 @@ export const ROUTE_MODULE: Record<string, string> = {
   "/dashboard/profile": "profile",
   "/dashboard/settings/appearance": "appearance",
   "/dashboard/settings/custom-fields": "settings",
+  "/dashboard/settings/telephony": "dialer",
+  "/dashboard/settings/telephony/browser-dialer-poc": "dialer",
 };
 
 /** Longest-prefix module for a path */
@@ -54,6 +56,8 @@ export function moduleKeyForPath(pathname: string): string | null {
   const path = (pathname || "").split("?")[0] || "";
   if (path.startsWith("/dashboard/settings/appearance")) return "appearance";
   if (path.startsWith("/dashboard/settings/custom-fields")) return "settings";
+  if (path.startsWith("/dashboard/settings/telephony")) return "dialer";
+  if (path.startsWith("/dashboard/team-chat")) return "team_chat";
   if (path === "/dashboard" || path === "/dashboard/") return "dashboard";
   let best: { key: string; len: number } | null = null;
   for (const [route, key] of Object.entries(ROUTE_MODULE)) {
@@ -68,11 +72,12 @@ export function moduleKeyForPath(pathname: string): string | null {
 /**
  * @param modules - null/undefined = portal not loaded yet
  * @param opts.loaded - when true, empty modules fail closed (except profile/appearance)
+ * @param opts.role - active portal role for executive/admin privileges
  */
 export function canAccessPath(
   pathname: string,
   modules: string[] | null | undefined,
-  opts?: { loaded?: boolean }
+  opts?: { loaded?: boolean; role?: string }
 ): boolean {
   const loaded = opts?.loaded === true;
   // Not loaded yet — allow render shell; ModuleGate should wait
@@ -83,11 +88,37 @@ export function canAccessPath(
   // Personal / settings customization surfaces always allowed once authenticated
   if (key === "profile" || key === "appearance") return true;
   if (pathname.startsWith("/dashboard/settings/custom-fields")) return true;
+  if (pathname.startsWith("/dashboard/settings/telephony")) {
+    return modules.includes("dialer") || modules.includes("settings");
+  }
+
+  // Administrators have intrinsic access to team chat and management surfaces
+  const normalizedRole = (opts?.role || "").trim().toLowerCase();
+  const isAdminRole = ["business_admin", "super_admin", "owner", "ceo", "admin"].includes(normalizedRole);
+  if (isAdminRole && (key === "team_chat" || key === "dashboard")) {
+    return true;
+  }
+
   // Unknown CRM path after load → deny (prevents accidental exposure)
   if (!key) return !loaded;
   // Explicit empty grant list (should still include always-on from API)
   if (modules.length === 0) return false;
   if (modules.includes(key)) return true;
+
+  // Quotations accessible when granted in modules
+  if (key === "quotations" && (modules.includes("quotations") || (isAdminRole && modules.includes("quotations")))) {
+    return true;
+  }
+
+  // Team Chat accessible via explicit grant, parent team module, or admin role
+  if (key === "team_chat") {
+    return (
+      modules.includes("team_chat") ||
+      modules.includes("team") ||
+      isAdminRole
+    );
+  }
+
   // Trust portal.modules from API (already includes legacy auto-grants + business allowlist).
   // Do not re-open WhatsApp/ERP via client-side umbrellas — that defeats Super Admin OFF.
   if (key === "media") {
@@ -114,7 +145,8 @@ export function canAccessPath(
 
 export function filterNavByModules<T extends { href: string }>(
   items: T[],
-  modules: string[] | null | undefined
+  modules: string[] | null | undefined,
+  role?: string
 ): T[] {
   // Until portal loads, hide non-personal nav (fail closed for UX security)
   if (modules === null || modules === undefined) {
@@ -123,14 +155,16 @@ export function filterNavByModules<T extends { href: string }>(
       return k === "profile" || k === "appearance" || item.href === "/dashboard";
     });
   }
-  return items.filter((item) => canAccessPath(item.href, modules, { loaded: true }));
+  return items.filter((item) => canAccessPath(item.href, modules, { loaded: true, role }));
 }
 
 export function includeGrantedNavItem<T extends { href: string }>(
   items: T[],
   entry: T | undefined,
-  modules: string[] | null | undefined
+  modules: string[] | null | undefined,
+  role?: string
 ): T[] {
+  // Respect workspace-level disablement and user permissions: modules must explicitly include "quotations"
   if (!entry || !modules || !modules.includes("quotations")) return items;
   if (items.some((item) => item.href === entry.href)) return items;
   return [...items, entry];

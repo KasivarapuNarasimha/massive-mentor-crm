@@ -272,6 +272,15 @@ export const ACTION_POLICY_CLASSIFICATION: Record<string, ActionPolicyMeta> = {
     isFinancialCommitment: false,
     requiresStrictApproval: false,
   },
+  synthesize_multilingual_speech: {
+    name: "synthesize_multilingual_speech",
+    category: "comms",
+    riskTier: "TIER_1_LOW",
+    isDestructive: false,
+    isExternalAction: false,
+    isFinancialCommitment: false,
+    requiresStrictApproval: false,
+  },
   draft_revenue_email: {
     name: "draft_revenue_email",
     category: "comms",

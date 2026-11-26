@@ -484,13 +484,16 @@ export async function getMemberModuleKeys(
     keys = modulesForTemplate(role);
   }
 
-  // Ensure Business Admin has full company-level Dialer and Team Chat access
+  // Ensure Business Admin has full company-level Dialer, Team Chat, and Quotations access
   if (isAdminRole) {
     if (!keys.includes("dialer") && (!businessCustomized || (businessAccess && businessAccess.enabled.includes("dialer")))) {
       keys.push("dialer");
     }
     if (!keys.includes("team_chat") && (!businessCustomized || (businessAccess && businessAccess.enabled.includes("team_chat")))) {
       keys.push("team_chat");
+    }
+    if (!keys.includes("quotations") && (!businessCustomized || (businessAccess && businessAccess.enabled.includes("quotations")))) {
+      keys.push("quotations");
     }
   }
 

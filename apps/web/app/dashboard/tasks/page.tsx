@@ -194,6 +194,49 @@ export default function TasksPage() {
     return "mm-badge capitalize";
   };
 
+  const toggleTaskStatus = async (task: Task) => {
+    if (!token) return;
+    const nextStatus = task.status === "done" ? "todo" : "done";
+    const res = await api.updateCrmTask(task.id, { status: nextStatus }, token);
+    if (res.success) {
+      toast.success(nextStatus === "done" ? "Task marked complete" : "Task reopened");
+      const { emitDataChanged } = await import("@/lib/data-events");
+      emitDataChanged({ module: "task", action: "update" });
+      await load({ silent: true });
+    }
+  };
+
+  const isOverdue = (task: Task) => {
+    if (task.status === "done" || !task.dueDate) return false;
+    return new Date(task.dueDate).getTime() < Date.now();
+  };
+
+  const priorityBadge = (p?: string) => {
+    const raw = (p || "medium").toLowerCase();
+    if (raw === "high" || raw === "urgent") {
+      return (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-red-500/10 text-red-600 dark:text-red-400 border border-red-500/20">
+          <span className="h-1.5 w-1.5 rounded-full bg-red-500" />
+          High
+        </span>
+      );
+    }
+    if (raw === "medium") {
+      return (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
+          <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+          Medium
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-muted text-muted-foreground border border-border/70">
+        <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
+        Low
+      </span>
+    );
+  };
+
   return (
     <div className="w-full max-w-5xl mx-auto px-4 sm:px-6 py-4 sm:py-5 lg:py-6 overflow-x-hidden pb-20 md:pb-6">
       <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between mb-4 sm:mb-5">
@@ -210,6 +253,49 @@ export default function TasksPage() {
         >
           + New Task
         </button>
+      </div>
+
+      {/* Tasks KPI Bar */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mb-4">
+        <div className="rounded-lg border border-border/70 bg-card p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+          <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">Total Tasks</div>
+          <div className="text-2xl font-bold tabular-nums mt-1 text-foreground">
+            {isLoading ? "—" : total.toLocaleString()}
+          </div>
+          <div className="text-[11px] text-muted-foreground mt-1">
+            Action items & follow-ups
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-border/70 bg-card p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+          <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-amber-600 dark:text-amber-400">Pending / To Do</div>
+          <div className="text-2xl font-bold tabular-nums mt-1 text-foreground">
+            {isLoading ? "—" : tasks.filter((t) => t.status !== "done").length.toLocaleString()}
+          </div>
+          <div className="text-[11px] text-muted-foreground mt-1">
+            Awaiting action
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-border/70 bg-card p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+          <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-red-600 dark:text-red-400">Overdue Follow-ups</div>
+          <div className="text-2xl font-bold tabular-nums mt-1 text-red-600 dark:text-red-400">
+            {isLoading ? "—" : tasks.filter((t) => isOverdue(t)).length.toLocaleString()}
+          </div>
+          <div className="text-[11px] text-muted-foreground mt-1">
+            Past due deadline
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-border/70 bg-card p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+          <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-emerald-600 dark:text-emerald-400">Completed</div>
+          <div className="text-2xl font-bold tabular-nums mt-1 text-emerald-700 dark:text-emerald-400">
+            {isLoading ? "—" : tasks.filter((t) => t.status === "done").length.toLocaleString()}
+          </div>
+          <div className="text-[11px] text-muted-foreground mt-1">
+            Resolved action items
+          </div>
+        </div>
       </div>
 
       <ExportFiltersBar module="tasks" token={token} search={search} onSearchChange={setSearch} className="mb-3" />
@@ -253,45 +339,62 @@ export default function TasksPage() {
             {tasks.map((task) => (
               <div
                 key={task.id}
-                className="mm-card p-3.5 sm:p-4 flex flex-col gap-3 sm:flex-row sm:justify-between sm:items-center"
+                className={`mm-card p-3.5 sm:p-4 flex flex-col gap-3 sm:flex-row sm:justify-between sm:items-center hover:border-border transition-colors ${
+                  task.status === "done" ? "opacity-75 bg-muted/10" : ""
+                }`}
               >
-                <div className="min-w-0">
-                  <div className="text-[13px] font-medium text-foreground">{task.title}</div>
-                  <div className="mm-secondary mt-1 flex flex-wrap gap-x-2 gap-y-1">
-                    {task.priority && <span className="capitalize">{task.priority}</span>}
-                    {task.dueDate && (
-                      <span>· Due {String(task.dueDate).split("T")[0]}</span>
-                    )}
-                    {task.contactId && (
-                      <span>· Linked to lead/contact</span>
-                    )}
-                    {task.dealId && (
-                      <span>· Linked to deal</span>
-                    )}
+                <div className="flex items-start gap-3 min-w-0">
+                  <input
+                    type="checkbox"
+                    checked={task.status === "done"}
+                    onChange={() => void toggleTaskStatus(task)}
+                    className="mt-0.5 h-4 w-4 rounded border-border text-primary cursor-pointer focus-ring"
+                    aria-label={`Mark "${task.title}" as complete`}
+                  />
+                  <div className="min-w-0">
+                    <div className={`text-sm font-medium ${task.status === "done" ? "line-through text-muted-foreground" : "text-foreground"}`}>
+                      {task.title}
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+                      {priorityBadge(task.priority)}
+                      {task.dueDate && (
+                        <span className={`inline-flex items-center gap-1 text-[11px] tabular-nums font-medium ${isOverdue(task) ? "text-red-600 dark:text-red-400 font-semibold" : "text-muted-foreground"}`}>
+                          {isOverdue(task) && <span className="h-1.5 w-1.5 rounded-full bg-red-500 animate-pulse" />}
+                          Due {String(task.dueDate).split("T")[0]}
+                        </span>
+                      )}
+                      {task.contactId && (
+                        <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-muted text-muted-foreground border border-border/60">
+                          Lead Linked
+                        </span>
+                      )}
+                      {task.dealId && (
+                        <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-muted text-muted-foreground border border-border/60">
+                          Deal Linked
+                        </span>
+                      )}
+                    </div>
+                    {task.description ? (
+                      <p className="text-xs text-muted-foreground mt-1 line-clamp-2">
+                        {task.description}
+                      </p>
+                    ) : null}
                   </div>
-                  {task.description ? (
-                    <p className="mm-secondary mt-1 line-clamp-2">
-                      {task.description}
-                    </p>
-                  ) : null}
                 </div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className={statusBadgeClass(task.status)}>
-                    {task.status}
-                  </span>
+                <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
                   <button
                     type="button"
                     onClick={() => openEdit(task)}
-                    className="mm-btn mm-btn-secondary h-9 px-3 text-xs"
+                    className="px-2.5 py-1 text-xs font-medium text-foreground bg-muted/60 hover:bg-muted rounded-md border border-border/70 transition-colors"
                   >
                     Edit
                   </button>
                   <button
                     type="button"
                     onClick={() => void handleDelete(task.id, task.title)}
-                    className="mm-btn mm-btn-danger h-9 px-3 text-xs"
+                    className="px-2.5 py-1 text-xs font-medium text-destructive hover:bg-destructive/10 rounded-md border border-destructive/20 transition-colors"
                   >
-                    Del
+                    Delete
                   </button>
                 </div>
               </div>

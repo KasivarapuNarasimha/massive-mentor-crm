@@ -7,6 +7,11 @@ import {
   listWhatsAppHistory,
   sendGmailHandler,
   createCalendarEventHandler,
+  getGoogleCalendarAuthUrlHandler,
+  googleCalendarCallbackHandler,
+  getGoogleCalendarStatusHandler,
+  testGoogleCalendarConnectionHandler,
+  disconnectGoogleCalendarHandler,
   validateWhatsAppHandler,
   testWhatsAppConnectionHandler,
   getWhatsAppModeHandler,
@@ -38,6 +43,12 @@ router.post("/whatsapp/send", requireAuth, sendWhatsApp);
 router.get("/whatsapp/history", requireAuth, listWhatsAppHistory);
 router.post("/gmail/send", requireAuth, sendGmailHandler);
 router.post("/calendar/event", requireAuth, createCalendarEventHandler);
+
+// Google Calendar OAuth & Connection Management
+router.get("/google-calendar/auth-url", requireAuth, getGoogleCalendarAuthUrlHandler);
+router.get("/google-calendar/status", requireAuth, getGoogleCalendarStatusHandler);
+router.post("/google-calendar/test-connection", requireAuth, testGoogleCalendarConnectionHandler);
+router.post("/google-calendar/disconnect", requireAuth, disconnectGoogleCalendarHandler);
 
 // Inbound Webhook API Key Management (Tenant Admin Only)
 router.get("/webhook/credentials", requireAuth, listWebhookCredentialsHandler);

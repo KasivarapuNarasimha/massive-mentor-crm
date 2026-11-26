@@ -12,40 +12,40 @@
 :root {
   color-scheme: light;
 
-  /* Canvas — Zoho-like: light gray workspace, pure white surfaces */
-  --background: #f3f4f6;
-  --background-secondary: #f9fafb;
-  --foreground: #111827;
+  /* Canvas — Linear + Stripe + Attio: clean neutral gray workspace, pure white surfaces */
+  --background: #fafafa;
+  --background-secondary: #f4f4f5;
+  --foreground: #09090b;
   --card: #ffffff;
-  --card-foreground: #111827;
+  --card-foreground: #09090b;
   --popover: #ffffff;
-  --popover-foreground: #111827;
-  --sidebar: #ffffff;
-  --sidebar-foreground: #111827;
+  --popover-foreground: #09090b;
+  --sidebar: #fafafa;
+  --sidebar-foreground: #09090b;
 
-  /* Brand — professional blue */
+  /* Brand — restrained enterprise blue */
   --primary: #2563eb;
   --primary-hover: #1d4ed8;
   --primary-foreground: #ffffff;
-  --secondary: #f3f4f6;
-  --secondary-foreground: #111827;
-  --muted: #f3f4f6;
-  --muted-foreground: #6b7280;
+  --secondary: #f4f4f5;
+  --secondary-foreground: #18181b;
+  --muted: #f4f4f5;
+  --muted-foreground: #71717a;
   --accent: #eff6ff;
   --accent-foreground: #1d4ed8;
 
-  /* Semantic status — meaning only, never decoration */
+  /* Semantic status — meaning only, restrained & professional */
   --destructive: #dc2626;
   --destructive-foreground: #ffffff;
-  --success: #059669;
+  --success: #16a34a;
   --success-foreground: #ffffff;
   --warning: #d97706;
-  --warning-foreground: #111827;
+  --warning-foreground: #09090b;
 
-  /* Borders / inputs — subtle gray (#E5E7EB family) */
-  --border: #e5e7eb;
+  /* Borders / inputs — subtle neutral hairline borders */
+  --border: #e4e4e7;
   --input: #ffffff;
-  --input-border: #d1d5db;
+  --input-border: #e4e4e7;
   --ring: #2563eb;
 
   /* MM legacy aliases → semantic */
@@ -56,10 +56,10 @@
   --mm-surface-hover: var(--muted);
   --mm-fg: var(--foreground);
   --mm-fg-muted: var(--muted-foreground);
-  --mm-fg-subtle: #64748b;
-  --mm-fg-faint: #94a3b8;
+  --mm-fg-subtle: #71717a;
+  --mm-fg-faint: #a1a1aa;
   --mm-border: var(--border);
-  --mm-border-soft: #e5e7eb;
+  --mm-border-soft: #f4f4f5;
   --mm-ring: color-mix(in srgb, var(--ring) 28%, transparent);
   /* Keep alias names for legacy class usage; values follow primary blue */
   --mm-violet: var(--primary);
@@ -69,17 +69,17 @@
   --mm-amber: var(--warning);
   --mm-rose: #e11d48;
 
-  /* Radius — small/medium only (Zoho-like) */
+  /* Radius — Linear/Attio subtle radii (4px, 6px, 8px) */
   --mm-radius-sm: 0.25rem; /* 4px */
   --mm-radius: 0.375rem; /* 6px */
   --mm-radius-lg: 0.5rem; /* 8px */
-  --mm-radius-xl: 0.5rem; /* cap large at 8px */
-  --mm-radius-2xl: 0.5rem; /* neutralize oversized legacy 2xl */
+  --mm-radius-xl: 0.625rem; /* 10px */
+  --mm-radius-2xl: 0.75rem; /* 12px */
 
   /* Shadows — hairline enterprise elevation only */
-  --mm-shadow-sm: 0 1px 2px rgba(17, 24, 39, 0.04);
-  --mm-shadow: 0 1px 2px rgba(17, 24, 39, 0.05);
-  --mm-shadow-lg: 0 2px 8px rgba(17, 24, 39, 0.06);
+  --mm-shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.03);
+  --mm-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.04), 0 1px 2px -1px rgba(0, 0, 0, 0.04);
+  --mm-shadow-lg: 0 4px 6px -1px rgba(0, 0, 0, 0.05), 0 2px 4px -2px rgba(0, 0, 0, 0.05);
   --mm-shadow-glow: none;
 
   /* Motion */
@@ -104,36 +104,36 @@
 .dark {
   color-scheme: dark;
 
-  --background: #0f1419;
-  --background-secondary: #161b22;
-  --foreground: #e8eaed;
-  --card: #1a1f26;
-  --card-foreground: #e8eaed;
-  --popover: #1a1f26;
-  --popover-foreground: #e8eaed;
-  --sidebar: #12171c;
-  --sidebar-foreground: #e8eaed;
+  --background: #09090b;
+  --background-secondary: #121215;
+  --foreground: #f4f4f5;
+  --card: #121215;
+  --card-foreground: #f4f4f5;
+  --popover: #121215;
+  --popover-foreground: #f4f4f5;
+  --sidebar: #09090b;
+  --sidebar-foreground: #f4f4f5;
 
   --primary: #3b82f6;
   --primary-hover: #2563eb;
   --primary-foreground: #ffffff;
-  --secondary: #21262d;
-  --secondary-foreground: #e8eaed;
-  --muted: #21262d;
-  --muted-foreground: #9ca3af;
+  --secondary: #18181b;
+  --secondary-foreground: #f4f4f5;
+  --muted: #18181b;
+  --muted-foreground: #a1a1aa;
   --accent: rgba(59, 130, 246, 0.12);
   --accent-foreground: #93c5fd;
 
   --destructive: #ef4444;
   --destructive-foreground: #ffffff;
-  --success: #10b981;
+  --success: #22c55e;
   --success-foreground: #ffffff;
   --warning: #f59e0b;
-  --warning-foreground: #0f1419;
+  --warning-foreground: #09090b;
 
-  --border: #2d333b;
-  --input: #161b22;
-  --input-border: #2d333b;
+  --border: #27272a;
+  --input: #121215;
+  --input-border: #27272a;
   --ring: #3b82f6;
 
   --mm-bg: var(--background);
@@ -143,10 +143,10 @@
   --mm-surface-hover: var(--muted);
   --mm-fg: var(--foreground);
   --mm-fg-muted: var(--muted-foreground);
-  --mm-fg-subtle: #8b949e;
-  --mm-fg-faint: #6e7681;
+  --mm-fg-subtle: #a1a1aa;
+  --mm-fg-faint: #71717a;
   --mm-border: var(--border);
-  --mm-border-soft: #2d333b;
+  --mm-border-soft: #18181b;
   --mm-ring: color-mix(in srgb, var(--ring) 40%, transparent);
   --mm-violet: var(--primary);
   --mm-violet-soft: color-mix(in srgb, var(--primary) 12%, transparent);
@@ -155,13 +155,13 @@
   --mm-amber: var(--warning);
   --mm-rose: #fb7185;
 
-  --mm-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
-  --mm-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
-  --mm-shadow-lg: 0 4px 12px rgba(0, 0, 0, 0.45);
+  --mm-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --mm-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+  --mm-shadow-lg: 0 4px 12px rgba(0, 0, 0, 0.6);
   --mm-shadow-glow: none;
 
-  --mm-scrollbar: #3f3f46;
-  --mm-scrollbar-hover: #52525b;
+  --mm-scrollbar: #27272a;
+  --mm-scrollbar-hover: #3f3f46;
 }
 
 /* Tailwind v4 theme — semantic utilities: bg-background, text-foreground, etc. */
@@ -998,7 +998,7 @@ textarea.mm-input {
 }
 
 /* ═══════════════════════════════════════════════════════════
-   Sidebar nav
+   Sidebar nav — Linear / Attio style
    ═══════════════════════════════════════════════════════════ */
 
 .mm-nav-link {
@@ -1006,62 +1006,69 @@ textarea.mm-input {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  min-height: var(--mm-nav-item-h);
-  padding: 0.3125rem 0.625rem 0.3125rem 0.75rem;
+  min-height: 2rem;
+  height: 2rem;
+  padding: 0.25rem 0.625rem;
   border-radius: var(--mm-radius);
   font-size: 0.8125rem; /* 13px */
-  font-weight: 450;
-  color: #4b5563;
+  font-weight: 500;
+  color: #52525b;
   transition:
-    background 0.1s ease,
-    color 0.1s ease;
+    background 0.12s ease,
+    color 0.12s ease;
 }
 .dark .mm-nav-link {
-  color: var(--muted-foreground);
+  color: #a1a1aa;
 }
 .mm-nav-link:hover {
-  background: #f3f4f6;
-  color: #111827;
+  background: #f4f4f5;
+  color: #09090b;
 }
 .dark .mm-nav-link:hover {
-  background: var(--muted);
-  color: var(--foreground);
+  background: rgba(255, 255, 255, 0.06);
+  color: #f4f4f5;
 }
 .mm-nav-link[aria-current="page"] {
-  background: #eff6ff;
-  color: #1d4ed8;
+  background: #f4f4f5;
+  color: #09090b;
   font-weight: 600;
   box-shadow: none;
 }
 .dark .mm-nav-link[aria-current="page"] {
-  background: var(--accent);
-  color: var(--accent-foreground);
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
 }
 .mm-nav-link[aria-current="page"]::before {
   content: "";
   position: absolute;
   left: 0;
-  top: 20%;
-  bottom: 20%;
-  width: 3px;
-  border-radius: 0 2px 2px 0;
+  top: calc(50% - 7px);
+  width: 2.5px;
+  height: 14px;
+  border-radius: 9999px;
   background: var(--primary);
 }
 .mm-nav-link .mm-nav-icon {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 1.125rem; /* 18px */
-  height: 1.125rem;
-  border-radius: 0;
-  background: transparent;
-  color: inherit;
+  width: 1rem; /* 16px */
+  height: 1rem;
+  color: #71717a;
   flex-shrink: 0;
+  transition: color 0.12s ease;
 }
-.mm-nav-link:hover .mm-nav-icon,
+.dark .mm-nav-link .mm-nav-icon {
+  color: #71717a;
+}
+.mm-nav-link:hover .mm-nav-icon {
+  color: #09090b;
+}
+.dark .mm-nav-link:hover .mm-nav-icon {
+  color: #f4f4f5;
+}
 .mm-nav-link[aria-current="page"] .mm-nav-icon {
-  background: transparent;
-  transform: none;
+  color: var(--primary);
 }
 
 /* Hero mesh — disabled (no decorative blobs) */
@@ -1224,6 +1231,12 @@ main .mm-page-enter {
   border: 1px solid var(--border);
   border-radius: var(--mm-radius-lg);
   box-shadow: var(--mm-shadow-sm);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.mm-card-interactive:hover {
+  border-color: color-mix(in srgb, var(--border) 60%, var(--foreground));
+  box-shadow: var(--mm-shadow);
 }
 
 .mm-kpi-card {

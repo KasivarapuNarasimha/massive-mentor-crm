@@ -12,6 +12,7 @@ export interface CrmLeadSummary {
   type?: string | null;
   status?: string | null;
   customFields?: Record<string, unknown> | null;
+  tags?: string[] | null;
 }
 
 interface LeadSelectorProps {

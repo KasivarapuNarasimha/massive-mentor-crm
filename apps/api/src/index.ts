@@ -207,6 +207,20 @@ app.post(
   }
 );
 
+// Google OAuth 2.0 Callback — PUBLIC (redirect from Google account consent)
+app.get("/api/integrations/google/callback", async (req, res) => {
+  const { googleCalendarCallbackHandler } = await import(
+    "./controllers/integration.controller.js"
+  );
+  return googleCalendarCallbackHandler(req, res);
+});
+app.post("/api/integrations/google/callback", async (req, res) => {
+  const { googleCalendarCallbackHandler } = await import(
+    "./controllers/integration.controller.js"
+  );
+  return googleCalendarCallbackHandler(req, res);
+});
+
 // 10mb for pasted CSV text; large Excel files use multipart /import/file instead
 app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: true, limit: "10mb" }));
@@ -285,6 +299,7 @@ import mediaRoutes from "./routes/media.routes.js";
 import whatsappInboxRoutes from "./routes/whatsapp-inbox.routes.js";
 import customFieldsRoutes from "./routes/custom-fields.routes.js";
 import agentRoutes from "./routes/agent.routes.js";
+import voiceRoutes from "./routes/voice.routes.js";
 import { agentWorker } from "./services/agent-runtime/queue.js";
 import { seedIndustryTemplates } from "./services/template.service.js";
 import { startBackupScheduler, stopBackupScheduler } from "./services/backup.service.js";
@@ -319,6 +334,8 @@ app.use("/api/auth", authRoutes);
 app.use("/api/profile", profileRoutes);
 // AI test endpoint — require auth + any AI-related module
 app.use("/api/ai", requireAuthMw, requireModuleFromPath, aiRoutes);
+// Voice & Multilingual Speech Gateway (ElevenLabs)
+app.use("/api/ai/voice", voiceRoutes);
 app.use("/api/health-score", requireAuthMw, requireModuleFromPath, healthRoutes);
 app.use("/api/swot", requireAuthMw, requireModuleFromPath, swotRoutes);
 app.use("/api/mentor", requireAuthMw, requireModuleFromPath, mentorRoutes);

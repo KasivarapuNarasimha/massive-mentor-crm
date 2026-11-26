@@ -2235,6 +2235,16 @@ export async function getMeetings(userId: string, filters?: MeetingListFilters) 
   return paginated(items, total, page, pageSize);
 }
 
+function sanitizeCalendarError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err || "Unknown error");
+  return raw
+    .replace(/Bearer\s+[A-Za-z0-9._~+/-]+/gi, "Bearer [REDACTED]")
+    .replace(/ya29\.[A-Za-z0-9_-]+/g, "[REDACTED_GOOGLE_TOKEN]")
+    .replace(/EAA[A-Za-z0-9]+/g, "[REDACTED_META_TOKEN]")
+    .replace(/(client_secret=)[^&\s]+/gi, "$1[REDACTED]")
+    .slice(0, 300);
+}
+
 export async function createMeeting(userId: string, input: MeetingInput) {
   const parsed = meetingSchema.parse(input);
   // Align with getMeetings / buildOwnedEntityScope (same as createTask).
@@ -2282,6 +2292,47 @@ export async function createMeeting(userId: string, input: MeetingInput) {
       notifType: "meeting_reminder",
     });
     scheduleFollowupRefresh(userId);
+
+    // Google Calendar Event Sync (Safe, Non-blocking, isolated)
+    let gCalEventId: string | undefined = undefined;
+    let gCalMeetLink: string | undefined = undefined;
+    try {
+      const { createCalendarEvent } = await import("./integration.service.js");
+      const durationMin = parsed.durationMin ?? 30;
+      const end = new Date(new Date(parsed.scheduledAt).getTime() + durationMin * 60000).toISOString();
+      const calRes = await createCalendarEvent(userId, {
+        title: parsed.title,
+        description: parsed.notes || `CRM Meeting with contact ${contact.name}`,
+        start: new Date(parsed.scheduledAt).toISOString(),
+        end,
+        createMeetLink: true,
+      });
+      if (calRes?.eventId) {
+        gCalEventId = calRes.eventId;
+      }
+      if (calRes?.meetLink) {
+        gCalMeetLink = calRes.meetLink;
+      }
+    } catch (err: unknown) {
+      // Sanitized structured error logging (tokens and secrets stripped)
+      const sanitized = sanitizeCalendarError(err);
+      console.warn(`[GoogleCalendarSync] Failed to sync meeting ${meeting.id} to Google Calendar: ${sanitized}`);
+    }
+
+    if (gCalEventId || gCalMeetLink) {
+      const currentFields = (meeting.customFields || {}) as Record<string, unknown>;
+      const nextFields: Record<string, unknown> = { ...currentFields };
+      if (gCalEventId) nextFields.googleEventId = gCalEventId;
+      if (gCalMeetLink) {
+        nextFields.meetingLink = gCalMeetLink;
+        nextFields.googleMeetLink = gCalMeetLink;
+      }
+      return prisma.meeting.update({
+        where: { id: meeting.id },
+        data: { customFields: nextFields as object },
+      }).catch(() => meeting);
+    }
+
     return meeting;
   });
 }
@@ -2290,20 +2341,23 @@ export async function updateMeeting(userId: string, id: string, input: Partial<M
   const { where: tenant } = await buildOwnedTenantScope(userId);
   const existing = await prisma.meeting.findFirst({
     where: andTenant(tenant, { id }) as never,
+    include: { contact: { select: { id: true, name: true, email: true } } },
   });
   if (!existing) throw new Error("Meeting not found");
 
   const parsed = meetingSchema.partial().parse(input);
 
   // If contactId is being updated, verify target lead belongs to tenant scope
-  if (parsed.contactId) {
+  let activeContact = existing.contact;
+  if (parsed.contactId && parsed.contactId !== existing.contactId) {
     const contact = await prisma.contact.findFirst({
       where: andTenant(tenant, { id: parsed.contactId }) as never,
-      select: { id: true },
+      select: { id: true, name: true, email: true },
     });
     if (!contact) {
       throw new Error("Invalid CRM Lead selected or lead does not belong to your organization.");
     }
+    activeContact = contact;
   }
 
   const { resolveCustomFieldsWrite } = await import("./custom-fields.service.js");
@@ -2318,7 +2372,7 @@ export async function updateMeeting(userId: string, id: string, input: Partial<M
         )
       : undefined;
 
-  return prisma.meeting.update({
+  const updatedMeeting = await prisma.meeting.update({
     where: { id },
     data: {
       userId: parsed.userId !== undefined ? (parsed.userId?.trim() || existing.userId) : existing.userId,
@@ -2332,6 +2386,70 @@ export async function updateMeeting(userId: string, id: string, input: Partial<M
       ...(nextCustom !== undefined ? { customFields: nextCustom as object } : {}),
     },
   });
+
+  // Google Calendar Synchronization on Update (Update existing or backfill if missing)
+  try {
+    const currentFields = (updatedMeeting.customFields || {}) as Record<string, unknown>;
+    const existingEventId = typeof currentFields.googleEventId === "string" ? currentFields.googleEventId : undefined;
+    const durationMin = updatedMeeting.durationMin ?? 30;
+    const end = new Date(new Date(updatedMeeting.scheduledAt).getTime() + durationMin * 60000).toISOString();
+    const contactName = activeContact?.name || "Client";
+
+    if (existingEventId) {
+      // Update existing Google Calendar event
+      const { updateCalendarEvent } = await import("./integration.service.js");
+      const updateRes = await updateCalendarEvent(userId, existingEventId, {
+        title: updatedMeeting.title,
+        description: updatedMeeting.notes || `CRM Meeting with contact ${contactName}`,
+        start: new Date(updatedMeeting.scheduledAt).toISOString(),
+        end,
+        createMeetLink: !currentFields.meetingLink,
+      });
+
+      if (updateRes?.meetLink && !currentFields.meetingLink) {
+        const nextFields = {
+          ...currentFields,
+          meetingLink: updateRes.meetLink,
+          googleMeetLink: updateRes.meetLink,
+        };
+        return await prisma.meeting.update({
+          where: { id },
+          data: { customFields: nextFields as object },
+        }).catch(() => updatedMeeting);
+      }
+    } else {
+      // Backfill: Create event if authorization is valid and no event exists yet (avoids duplicate events)
+      const { createCalendarEvent } = await import("./integration.service.js");
+      const createRes = await createCalendarEvent(userId, {
+        title: updatedMeeting.title,
+        description: updatedMeeting.notes || `CRM Meeting with contact ${contactName}`,
+        start: new Date(updatedMeeting.scheduledAt).toISOString(),
+        end,
+        createMeetLink: true,
+      });
+
+      if (createRes?.eventId) {
+        const nextFields: Record<string, unknown> = {
+          ...currentFields,
+          googleEventId: createRes.eventId,
+        };
+        if (createRes.meetLink) {
+          nextFields.meetingLink = createRes.meetLink;
+          nextFields.googleMeetLink = createRes.meetLink;
+        }
+        return await prisma.meeting.update({
+          where: { id },
+          data: { customFields: nextFields as object },
+        }).catch(() => updatedMeeting);
+      }
+    }
+  } catch (err: unknown) {
+    // Sanitized structured error logging (tokens and secrets stripped)
+    const sanitized = sanitizeCalendarError(err);
+    console.warn(`[GoogleCalendarSync] Failed to sync meeting update ${id} to Google Calendar: ${sanitized}`);
+  }
+
+  return updatedMeeting;
 }
 
 export async function deleteMeeting(userId: string, id: string) {

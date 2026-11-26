@@ -140,6 +140,26 @@ export class AIService {
     }
   }
 
+  async generateWithTools(
+    messages: import('./ai/types.js').AIMessage[],
+    options?: GenerateOptions & {
+      toolExecutor?: (toolCall: import('./ai/types.js').AIToolCall) => Promise<string | Record<string, unknown>>;
+      maxToolRounds?: number;
+    }
+  ): Promise<AIResponse<string>> {
+    try {
+      if (this.provider.generateWithTools) {
+        return await this.provider.generateWithTools(messages, options);
+      }
+      // Fallback if provider doesn't implement generateWithTools: join messages into prompt
+      const prompt = messages.map((m) => `${m.role}: ${m.content || ''}`).join('\n');
+      return await this.provider.generateText(prompt, options);
+    } catch (error: unknown) {
+      logAIError(error, this.providerType, 'generateWithTools');
+      throw error;
+    }
+  }
+
   getProvider(): string {
     return this.providerType;
   }
@@ -167,6 +187,9 @@ export async function getAIService(): Promise<AIService> {
           throw new Error(msg);
         },
         generateText: async () => {
+          throw new Error(msg);
+        },
+        generateWithTools: async () => {
           throw new Error(msg);
         },
         getProvider: () => "not-configured",

@@ -192,7 +192,8 @@ export default function MeetingsPage() {
   const [whatsAppPhone, setWhatsAppPhone] = useState<string>("");
   const [whatsAppMessage, setWhatsAppMessage] = useState<string>("");
   const [isManualMessageEdit, setIsManualMessageEdit] = useState<boolean>(false);
-  const [whatsAppSendState, setWhatsAppSendState] = useState<"idle" | "sending" | "sent" | "failed">("idle");
+  const [whatsAppSendState, setWhatsAppSendState] = useState<"idle" | "sending" | "sent" | "failed" | "pending_manual_send">("idle");
+  const [pendingBasicData, setPendingBasicData] = useState<{ waUrl?: string; phone?: string; message?: string } | null>(null);
   const [isRetryingWhatsApp, setIsRetryingWhatsApp] = useState<boolean>(false);
   const [whatsAppError, setWhatsAppError] = useState<string | null>(null);
 
@@ -267,6 +268,16 @@ export default function MeetingsPage() {
     return found ? (found.name || found.email) : currentUser?.name || "Massive Mentor Team";
   }, [assignedUserId, organizersList, currentUser]);
 
+  const hasLeadConsent = useMemo(() => {
+    if (!selectedLead) return false;
+    const custom = (selectedLead.customFields || {}) as Record<string, unknown>;
+    return (
+      custom.explicitConsent === true ||
+      custom.whatsappConsent === true ||
+      custom.optIn === true
+    );
+  }, [selectedLead]);
+
   // Auto-generate WhatsApp message preview when parameters change (unless user manually edited it)
   useEffect(() => {
     if (!isManualMessageEdit) {
@@ -309,6 +320,7 @@ export default function MeetingsPage() {
     setWhatsAppPhone("");
     setIsManualMessageEdit(false);
     setWhatsAppSendState("idle");
+    setPendingBasicData(null);
     setIsRetryingWhatsApp(false);
     setWhatsAppError(null);
 
@@ -359,6 +371,7 @@ export default function MeetingsPage() {
     setSendWhatsApp(false);
     setIsManualMessageEdit(false);
     setWhatsAppSendState("idle");
+    setPendingBasicData(null);
     setWhatsAppError(null);
 
     setFormData({
@@ -380,6 +393,7 @@ export default function MeetingsPage() {
     setCustomFields({});
     setSendWhatsApp(false);
     setWhatsAppSendState("idle");
+    setPendingBasicData(null);
     setIsRetryingWhatsApp(false);
     setWhatsAppError(null);
   };
@@ -422,10 +436,16 @@ export default function MeetingsPage() {
 
     // 2. WHATSAPP CONFIRMATION VALIDATION (IF ENABLED)
     if (sendWhatsApp) {
+      if (!hasLeadConsent) {
+        toast.error("Customer messaging consent is absent. You must obtain explicit opt-in before sending WhatsApp appointment confirmations.");
+        return;
+      }
       const cleanPhone = (whatsAppPhone || "").replace(/[^\d+]/g, "");
       const digitsOnly = cleanPhone.replace(/\D/g, "");
-      if (!cleanPhone || digitsOnly.length < 10) {
-        toast.error("Please enter a valid phone number (at least 10 digits) to send WhatsApp confirmation.");
+      const isIndianMobile = (digitsOnly.length === 10 && /^[6-9]/.test(digitsOnly)) ||
+        (digitsOnly.length === 12 && digitsOnly.startsWith("91") && /^[6-9]/.test(digitsOnly.slice(2)));
+      if (!cleanPhone || (!isIndianMobile && (digitsOnly.length < 10 || digitsOnly.length > 15))) {
+        toast.error("Please enter a valid mobile number (10 digits starting with 6-9 for India, or valid E.164).");
         return;
       }
       if (!whatsAppMessage.trim()) {
@@ -436,6 +456,7 @@ export default function MeetingsPage() {
 
     setIsSubmitting(true);
     setWhatsAppSendState("idle");
+    setPendingBasicData(null);
     setWhatsAppError(null);
 
     const mergedCustomFields: Record<string, unknown> = {
@@ -471,23 +492,52 @@ export default function MeetingsPage() {
     if (sendWhatsApp) {
       setWhatsAppSendState("sending");
       try {
+        const whenDate = new Date(formData.scheduledAt);
+        const dateStr = !Number.isNaN(whenDate.getTime())
+          ? whenDate.toLocaleDateString("en-US", { weekday: "short", day: "numeric", month: "short", year: "numeric" })
+          : "Upcoming Date";
+        const timeStr = !Number.isNaN(whenDate.getTime())
+          ? whenDate.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })
+          : "Scheduled Time";
+
+        const templateParams = [
+          selectedLead.name.trim() || "Valued Client",
+          assignedEmployeeName.trim() || "Massive Mentor Team",
+          dateStr,
+          timeStr,
+        ];
+
         const waRes = await api.sendWhatsAppMessage(
           {
             to: whatsAppPhone.trim(),
             message: whatsAppMessage.trim(),
             contactId: selectedLead.id,
+            templateName: "appointment_confirmation",
+            templateLanguage: "en_US",
+            templateParams,
           },
           token
         );
 
         if (waRes.success) {
-          setWhatsAppSendState("sent");
-          toast.success(
-            editingMeeting
-              ? "Meeting updated & WhatsApp confirmation sent successfully!"
-              : "Meeting scheduled & WhatsApp confirmation sent successfully!"
-          );
-          closeModal();
+          const resData = waRes.data;
+          if (resData?.mode === "basic") {
+            setWhatsAppSendState("pending_manual_send");
+            setPendingBasicData({
+              waUrl: resData.basic?.waUrl,
+              phone: whatsAppPhone.trim(),
+              message: whatsAppMessage.trim(),
+            });
+            toast.info("Meeting saved! WhatsApp is in Basic Mode. Please click 'Open WhatsApp' to send the confirmation.");
+          } else {
+            setWhatsAppSendState("sent");
+            toast.success(
+              editingMeeting
+                ? "Meeting updated & WhatsApp confirmation sent successfully!"
+                : "Meeting scheduled & WhatsApp confirmation sent successfully!"
+            );
+            closeModal();
+          }
         } else {
           // WhatsApp failed, but appointment is preserved!
           setWhatsAppSendState("failed");
@@ -515,21 +565,64 @@ export default function MeetingsPage() {
 
   const handleRetryWhatsApp = async () => {
     if (!token || !selectedLead || !whatsAppPhone.trim()) return;
+    if (!hasLeadConsent) {
+      toast.error("Customer messaging consent is absent. You must obtain explicit opt-in before sending WhatsApp appointment confirmations.");
+      return;
+    }
+    const cleanPhone = (whatsAppPhone || "").replace(/[^\d+]/g, "");
+    const digitsOnly = cleanPhone.replace(/\D/g, "");
+    const isIndianMobile = (digitsOnly.length === 10 && /^[6-9]/.test(digitsOnly)) ||
+      (digitsOnly.length === 12 && digitsOnly.startsWith("91") && /^[6-9]/.test(digitsOnly.slice(2)));
+    if (!cleanPhone || (!isIndianMobile && (digitsOnly.length < 10 || digitsOnly.length > 15))) {
+      toast.error("Please enter a valid mobile number (10 digits starting with 6-9 for India, or valid E.164).");
+      return;
+    }
+
     setIsRetryingWhatsApp(true);
     setWhatsAppError(null);
+    setPendingBasicData(null);
     try {
+      const whenDate = new Date(formData.scheduledAt);
+      const dateStr = !Number.isNaN(whenDate.getTime())
+        ? whenDate.toLocaleDateString("en-US", { weekday: "short", day: "numeric", month: "short", year: "numeric" })
+        : "Upcoming Date";
+      const timeStr = !Number.isNaN(whenDate.getTime())
+        ? whenDate.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })
+        : "Scheduled Time";
+
+      const templateParams = [
+        selectedLead.name.trim() || "Valued Client",
+        assignedEmployeeName.trim() || "Massive Mentor Team",
+        dateStr,
+        timeStr,
+      ];
+
       const waRes = await api.sendWhatsAppMessage(
         {
           to: whatsAppPhone.trim(),
           message: whatsAppMessage.trim(),
           contactId: selectedLead.id,
+          templateName: "appointment_confirmation",
+          templateLanguage: "en_US",
+          templateParams,
         },
         token
       );
       if (waRes.success) {
-        setWhatsAppSendState("sent");
-        toast.success("WhatsApp confirmation sent successfully!");
-        closeModal();
+        const resData = waRes.data;
+        if (resData?.mode === "basic") {
+          setWhatsAppSendState("pending_manual_send");
+          setPendingBasicData({
+            waUrl: resData.basic?.waUrl,
+            phone: whatsAppPhone.trim(),
+            message: whatsAppMessage.trim(),
+          });
+          toast.info("WhatsApp is in Basic Mode. Please click 'Open WhatsApp' to send the confirmation.");
+        } else {
+          setWhatsAppSendState("sent");
+          toast.success("WhatsApp confirmation sent successfully!");
+          closeModal();
+        }
       } else {
         setWhatsAppSendState("failed");
         setWhatsAppError(waRes.error || "Retry failed");
@@ -1541,10 +1634,21 @@ export default function MeetingsPage() {
                             <span className="truncate max-w-[160px]">
                               {selectedLead ? `Lead: ${selectedLead.name}` : "No lead selected"}
                             </span>
-                            <span className="font-semibold text-emerald-600 dark:text-emerald-400 shrink-0">
-                              ✓ Opt-in Verified
-                            </span>
+                            {hasLeadConsent ? (
+                              <span className="font-semibold text-emerald-600 dark:text-emerald-400 shrink-0">
+                                ✓ Opt-in Verified
+                              </span>
+                            ) : (
+                              <span className="font-semibold text-rose-600 dark:text-rose-400 shrink-0" title="Customer has not provided explicit WhatsApp opt-in">
+                                ✗ Consent Absent
+                              </span>
+                            )}
                           </div>
+                          {!hasLeadConsent && selectedLead && (
+                            <p className="text-[11px] text-rose-600 dark:text-rose-400 mt-1">
+                              ⚠️ Customer messaging consent is absent for this contact. Obtain explicit opt-in before sending WhatsApp messages.
+                            </p>
+                          )}
                         </div>
                       </div>
 
@@ -1600,6 +1704,37 @@ export default function MeetingsPage() {
                     </div>
                   )}
 
+                  {/* Basic Mode manual dispatch banner */}
+                  {whatsAppSendState === "pending_manual_send" && pendingBasicData && (
+                    <div className="p-3.5 bg-amber-500/10 border border-amber-500/30 rounded-lg space-y-2">
+                      <div className="text-xs font-semibold text-amber-800 dark:text-amber-200 flex items-center gap-1.5">
+                        <span>📲</span> WhatsApp Basic Mode — Action Required
+                      </div>
+                      <p className="text-xs text-muted-foreground leading-relaxed">
+                        The appointment has been successfully saved. Because WhatsApp Cloud API is not connected, the confirmation message cannot be dispatched automatically in the background. Please click below to open WhatsApp and send the confirmation to <span className="font-mono font-medium text-foreground">{pendingBasicData.phone}</span>.
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        {pendingBasicData.waUrl && (
+                          <a
+                            href={pendingBasicData.waUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="mm-btn mm-btn-primary h-8 px-3 text-xs bg-emerald-600 hover:bg-emerald-700 flex items-center gap-1.5 text-white"
+                          >
+                            <span>💬</span> Open WhatsApp to Send
+                          </a>
+                        )}
+                        <button
+                          type="button"
+                          onClick={closeModal}
+                          className="mm-btn mm-btn-secondary h-8 px-3 text-xs"
+                        >
+                          I Have Sent It / Close
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Retry banner if WhatsApp failed */}
                   {whatsAppSendState === "failed" && whatsAppError && (
                     <div className="p-3 bg-rose-500/10 border border-rose-500/30 rounded-lg flex items-center justify-between gap-2">
@@ -1638,9 +1773,18 @@ export default function MeetingsPage() {
                 onClick={closeModal}
                 className="mm-btn mm-btn-secondary flex-1 touch-manipulation min-h-11"
               >
-                {whatsAppSendState === "failed" ? "Close" : "Cancel"}
+                {whatsAppSendState === "failed" || whatsAppSendState === "pending_manual_send" ? "Close" : "Cancel"}
               </button>
-              {whatsAppSendState === "failed" ? (
+              {whatsAppSendState === "pending_manual_send" && pendingBasicData?.waUrl ? (
+                <a
+                  href={pendingBasicData.waUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mm-btn mm-btn-primary flex-1 focus-ring touch-manipulation min-h-11 bg-emerald-600 hover:bg-emerald-700 flex items-center justify-center gap-1.5 text-white font-medium text-sm"
+                >
+                  <span>💬</span> Open WhatsApp to Send
+                </a>
+              ) : whatsAppSendState === "failed" ? (
                 <button
                   type="button"
                   onClick={handleRetryWhatsApp}

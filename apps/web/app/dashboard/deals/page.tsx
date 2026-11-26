@@ -72,6 +72,16 @@ function dedupeDeals(list: Deal[]): Deal[] {
   return Array.from(map.values());
 }
 
+function stageDotColor(stage: string): string {
+  const k = normalizeDealStage(stage).toLowerCase();
+  if (k === "won" || k === "closed_won") return "bg-emerald-500";
+  if (k === "lost" || k === "closed_lost") return "bg-red-400";
+  if (k === "proposal") return "bg-indigo-500";
+  if (k === "negotiation") return "bg-amber-500";
+  if (k === "contacted" || k === "qualified") return "bg-blue-500";
+  return "bg-slate-400";
+}
+
 export default function DealsPage() {
   const { openDialer } = useTelephony();
   const { token } = useAuth();
@@ -472,6 +482,51 @@ export default function DealsPage() {
         </div>
       </div>
 
+      {/* Deals Pipeline KPI Bar */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mb-4">
+        <div className="rounded-lg border border-border/70 bg-card p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+          <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">Total Pipeline Value</div>
+          <div className="text-2xl font-bold tabular-nums mt-1 text-foreground">
+            {money(deals.reduce((s, d) => s + (d.value || 0), 0))}
+          </div>
+          <div className="text-[11px] text-muted-foreground mt-1">
+            Across {deals.length} total deals
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-border/70 bg-card p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+          <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">Active Deals</div>
+          <div className="text-2xl font-bold tabular-nums mt-1 text-foreground">
+            {deals.filter((d) => !["won", "lost", "closed_won", "closed_lost"].includes(normalizeDealStage(d.stage).toLowerCase())).length}
+          </div>
+          <div className="text-[11px] text-muted-foreground mt-1">
+            In negotiation & progress
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-border/70 bg-card p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+          <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-emerald-600 dark:text-emerald-400">Closed Won</div>
+          <div className="text-2xl font-bold tabular-nums mt-1 text-emerald-700 dark:text-emerald-400">
+            {money(deals.filter((d) => ["won", "closed_won"].includes(normalizeDealStage(d.stage).toLowerCase())).reduce((s, d) => s + (d.value || 0), 0))}
+          </div>
+          <div className="text-[11px] text-muted-foreground mt-1">
+            {deals.filter((d) => ["won", "closed_won"].includes(normalizeDealStage(d.stage).toLowerCase())).length} won deals
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-border/70 bg-card p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+          <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">Average Deal Size</div>
+          <div className="text-2xl font-bold tabular-nums mt-1 text-foreground">
+            {deals.length > 0
+              ? money(Math.round(deals.reduce((s, d) => s + (d.value || 0), 0) / deals.length))
+              : "—"}
+          </div>
+          <div className="text-[11px] text-muted-foreground mt-1">
+            Mean transaction value
+          </div>
+        </div>
+      </div>
+
       <ExportFiltersBar module="deals" token={token} search={search} onSearchChange={setSearch} className="mb-3" />
       <div className="mm-filter-bar mb-4">
         <input
@@ -620,12 +675,20 @@ export default function DealsPage() {
                 onDragOver={handleDragOver}
                 onDrop={(e) => handleDrop(e, stage)}
               >
-                <div className="flex items-center justify-between mb-2 px-0.5 gap-1">
-                  <div className="mm-section-title text-xs leading-tight">
-                    {stageLabel(stage)}
+                <div className="flex items-center justify-between mb-2.5 px-0.5 gap-1.5">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className={`h-2 w-2 rounded-full ${stageDotColor(stage)} shrink-0`} />
+                    <span className="font-semibold text-xs text-foreground truncate">
+                      {stageLabel(stage)}
+                    </span>
                   </div>
-                  <div className="mm-badge shrink-0">
-                    {(dealsByStage[stage] || []).length}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="text-[10px] font-semibold tabular-nums text-muted-foreground">
+                      {money((dealsByStage[stage] || []).reduce((sum, d) => sum + (d.value || 0), 0))}
+                    </span>
+                    <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-muted-foreground">
+                      {(dealsByStage[stage] || []).length}
+                    </span>
                   </div>
                 </div>
                 <div className="space-y-2">

@@ -1814,68 +1814,92 @@ export default function LeadsPage() {
       </div>
 
       {/* Total + optional import summary cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 mb-4">
-        <div className="mm-kpi-card col-span-1">
-          <div className="mm-kpi-label">Total Leads</div>
-          <div className="mm-kpi-value">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mb-4">
+        <div className="rounded-lg border border-border/70 bg-card p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+          <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">Total Leads</div>
+          <div className="text-2xl font-bold tabular-nums mt-1 text-foreground">
             {isLoading ? "—" : serverTotal.toLocaleString()}
           </div>
-          {!isLoading && (
-            <div className="text-xs text-muted-foreground mt-1">
-              {leads.length < serverTotal
-                ? `Showing ${leads.length.toLocaleString()} of ${serverTotal.toLocaleString()}`
-                : totalFiltered !== serverTotal
-                  ? `${totalFiltered.toLocaleString()} match filters`
-                  : "All leads in workspace"}
-            </div>
-          )}
+          <div className="text-[11px] text-muted-foreground mt-1">
+            All leads in workspace
+          </div>
         </div>
 
-        {importReport && (
-          <>
-            <div className="bg-card border border-border rounded-lg p-4">
-              <div className="text-[11px] uppercase tracking-wider text-muted-foreground mb-1">
-                Parsed rows
-              </div>
-              <div className="text-2xl font-semibold tabular-nums">
-                {importReport.parsedRows.toLocaleString()}
-              </div>
-            </div>
-            <div className="bg-card border border-border rounded-lg p-4">
-              <div className="text-[11px] uppercase tracking-wider text-emerald-500/80 mb-1">
-                Imported
-              </div>
-              <div className="text-2xl font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
-                {importReport.imported.toLocaleString()}
-              </div>
-            </div>
-            <div className="bg-card border border-border rounded-lg p-4">
-              <div className="text-[11px] uppercase tracking-wider text-sky-700 dark:text-sky-400/80 mb-1">
-                Updated existing
-              </div>
-              <div className="text-2xl font-semibold tabular-nums text-sky-700 dark:text-sky-400">
-                {(importReport.updated ?? 0).toLocaleString()}
-              </div>
-            </div>
-            <div className="bg-card border border-border rounded-lg p-4">
-              <div className="text-[11px] uppercase tracking-wider text-amber-500/80 mb-1">
-                Duplicates skipped
-              </div>
-              <div className="text-2xl font-semibold tabular-nums text-amber-400">
-                {importReport.skippedDuplicates.toLocaleString()}
-              </div>
-            </div>
-            <div className="bg-card border border-border rounded-lg p-4">
-              <div className="text-[11px] uppercase tracking-wider text-red-400/80 mb-1">
-                Failed rows
-              </div>
-              <div className="text-2xl font-semibold tabular-nums text-red-400">
-                {importReport.failed.toLocaleString()}
-              </div>
-            </div>
-          </>
-        )}
+        <div className="rounded-lg border border-border/70 bg-card p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+          <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">In View / Filtered</div>
+          <div className="text-2xl font-bold tabular-nums mt-1 text-foreground">
+            {isLoading ? "—" : totalFiltered.toLocaleString()}
+          </div>
+          <div className="text-[11px] text-muted-foreground mt-1">
+            Matching current filters
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-border/70 bg-card p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+          <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">New Leads</div>
+          <div className="text-2xl font-bold tabular-nums mt-1 text-foreground">
+            {isLoading ? "—" : (ageCounts?.new ?? 0).toLocaleString()}
+          </div>
+          <div className="text-[11px] text-muted-foreground mt-1">
+            Latest import batch
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-border/70 bg-card p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+          <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">Older Leads</div>
+          <div className="text-2xl font-bold tabular-nums mt-1 text-foreground">
+            {isLoading ? "—" : (ageCounts?.old ?? 0).toLocaleString()}
+          </div>
+          <div className="text-[11px] text-muted-foreground mt-1">
+            Prior batches
+          </div>
+        </div>
       </div>
+
+      {importReport && (
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 mb-4">
+          <div className="bg-card border border-border rounded-lg p-3.5">
+            <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-muted-foreground mb-1">
+              Parsed rows
+            </div>
+            <div className="text-xl font-bold tabular-nums">
+              {importReport.parsedRows.toLocaleString()}
+            </div>
+          </div>
+          <div className="bg-card border border-border rounded-lg p-3.5">
+            <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-emerald-600 dark:text-emerald-400 mb-1">
+              Imported
+            </div>
+            <div className="text-xl font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+              {importReport.imported.toLocaleString()}
+            </div>
+          </div>
+          <div className="bg-card border border-border rounded-lg p-3.5">
+            <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-sky-600 dark:text-sky-400 mb-1">
+              Updated existing
+            </div>
+            <div className="text-xl font-bold tabular-nums text-sky-700 dark:text-sky-400">
+              {(importReport.updated ?? 0).toLocaleString()}
+            </div>
+          </div>
+          <div className="bg-card border border-border rounded-lg p-3.5">
+            <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-amber-600 dark:text-amber-400 mb-1">
+              Duplicates skipped
+            </div>
+            <div className="text-xl font-bold tabular-nums text-amber-600 dark:text-amber-400">
+              {importReport.skippedDuplicates.toLocaleString()}
+            </div>
+          </div>
+          <div className="bg-card border border-border rounded-lg p-3.5">
+            <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-destructive mb-1">
+              Failed rows
+            </div>
+            <div className="text-xl font-bold tabular-nums text-destructive">
+              {importReport.failed.toLocaleString()}
+            </div>
+          </div>
+        </div>
+      )}
 
       {importReport && (
         <div className="mb-6 border border-border rounded-lg bg-card p-4 space-y-3">
@@ -2031,10 +2055,10 @@ export default function LeadsPage() {
                 setLeadAgeFilter(tab.key);
                 setPage(1);
               }}
-              className={`min-h-9 rounded-lg border px-3 text-sm font-medium transition-colors ${
+              className={`min-h-8 rounded-md border px-3 text-xs font-medium transition-all ${
                 active
-                  ? "border-violet-500 bg-violet-500 text-white"
-                  : "border-border bg-background text-foreground hover:bg-muted/60"
+                  ? "border-primary bg-primary text-primary-foreground font-semibold shadow-xs"
+                  : "border-border/80 bg-card text-muted-foreground hover:text-foreground hover:bg-muted/40"
               }`}
             >
               {tab.label}
@@ -2659,14 +2683,14 @@ export default function LeadsPage() {
                           type="button"
                           onClick={() => scoreLead(lead)}
                           disabled={isSubmitting || bulkBusy}
-                          className="px-2 py-0.5 text-[11px] bg-emerald-50 dark:bg-emerald-500/10 hover:bg-emerald-100 dark:hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 rounded-md border border-emerald-200 dark:border-emerald-500/30 disabled:opacity-50"
+                          className="px-2 py-0.5 text-[11px] font-medium text-foreground bg-muted/60 hover:bg-muted rounded-md border border-border/70 transition-colors disabled:opacity-40"
                         >
                           Score
                         </button>
                         <button
                           type="button"
                           onClick={() => setMediaSendLead(lead)}
-                          className="px-2 py-0.5 text-[11px] bg-emerald-50 dark:bg-emerald-600/15 hover:bg-emerald-100 dark:hover:bg-emerald-600/25 text-emerald-700 dark:text-emerald-400 rounded-md border border-emerald-200 dark:border-emerald-500/40"
+                          className="px-2 py-0.5 text-[11px] font-medium text-foreground bg-muted/60 hover:bg-muted rounded-md border border-border/70 transition-colors"
                         >
                           Media
                         </button>
@@ -2675,14 +2699,14 @@ export default function LeadsPage() {
                           onClick={() => openEmailCompose([lead])}
                           disabled={bulkBusy || !lead.email}
                           title={lead.email ? `Email ${lead.email}` : "No email on this lead"}
-                          className="px-2 py-0.5 text-[11px] bg-sky-50 dark:bg-sky-500/10 hover:bg-sky-500/20 text-sky-700 dark:text-sky-400 rounded-md border border-primary/40/30 disabled:opacity-50"
+                          className="px-2 py-0.5 text-[11px] font-medium text-foreground bg-muted/60 hover:bg-muted rounded-md border border-border/70 transition-colors disabled:opacity-40"
                         >
                           Email
                         </button>
                         <button
                           type="button"
                           onClick={() => openEdit(lead)}
-                          className="px-2 py-0.5 text-[11px] bg-muted hover:bg-muted/80 rounded-md border border-border font-medium"
+                          className="px-2 py-0.5 text-[11px] font-medium text-primary hover:text-primary-hover bg-primary/5 hover:bg-primary/10 rounded-md border border-primary/20 transition-colors"
                         >
                           Edit
                         </button>
@@ -2690,7 +2714,7 @@ export default function LeadsPage() {
                           <button
                             type="button"
                             onClick={() => handleDelete(lead.id, lead.name)}
-                            className="px-2 py-0.5 text-[11px] text-red-400 hover:bg-red-950/50 rounded-md border border-red-900/50"
+                            className="px-2 py-0.5 text-[11px] font-medium text-destructive hover:bg-destructive/10 rounded-md border border-destructive/20 transition-colors"
                           >
                             Delete
                           </button>

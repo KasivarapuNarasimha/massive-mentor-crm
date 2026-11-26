@@ -1550,6 +1550,7 @@ class ApiClient {
       message: string;
       contactId?: string;
       templateName?: string;
+      templateLanguage?: string;
       templateParams?: string[];
     },
     token?: string | null
@@ -2051,6 +2052,60 @@ class ApiClient {
       body: JSON.stringify(body),
       token: token ?? undefined,
       timeoutMs: 60_000,
+    });
+  }
+
+  /** Voice & Multilingual Integration */
+  async getVoiceConfig(token?: string | null) {
+    return this.request<{
+      provider: string;
+      defaultVoiceId: string;
+      voiceName: string;
+      defaultLanguage: string;
+      supportedLanguages: Array<{ code: string; name: string; nativeName: string }>;
+      models: { tts: string; stt: string };
+    }>("/ai/voice/config", { method: "GET", token: token || undefined });
+  }
+
+  async synthesizeVoice(body: { text: string; language?: string; format?: "json" | "binary" }, token?: string | null) {
+    return this.request<{
+      audioBase64: string;
+      contentType: string;
+      characterCount: number;
+      language: string;
+      durationMs: number;
+    }>("/ai/voice/tts", {
+      method: "POST",
+      body: JSON.stringify({ ...body, format: "json" }),
+      token: token ?? undefined,
+    });
+  }
+
+  async processVoiceInteraction(
+    body: {
+      text?: string;
+      audioBase64?: string;
+      mimeType?: string;
+      contactId?: string;
+      preferredLanguage?: string;
+      returnAudio?: boolean;
+    },
+    token?: string | null
+  ) {
+    return this.request<{
+      transcript?: string;
+      responseText: string;
+      audioBase64?: string;
+      audioContentType?: string;
+      language: string;
+      languageSwitched: boolean;
+      contactUpdated: boolean;
+      durationMs: number;
+    }>("/ai/voice/interact", {
+      method: "POST",
+      body: JSON.stringify(body),
+      token: token ?? undefined,
+      timeoutMs: 45_000,
     });
   }
 

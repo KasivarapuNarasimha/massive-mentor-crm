@@ -25,7 +25,8 @@ function digitsPhone(phone: string): string {
 }
 
 /**
- * Normalize Indian/local numbers for wa.me (E.164 digits, no +).
+ * Normalize Indian/local numbers for wa.me / Meta Cloud API (E.164 digits, no +).
+ * Validates Indian numbers start with 6–9 and have 10 subscriber digits.
  * Examples: "97037 12771" → "919703712771", "+91 7729878774" → "917729878774"
  * Returns null if not a usable WhatsApp number.
  */
@@ -35,19 +36,24 @@ export function normalizeWhatsAppPhone(phone: string): string | null {
   // Strip leading zeros (0XXXXXXXXXX local)
   digits = digits.replace(/^0+/, "");
   if (!digits) return null;
-  // 10-digit Indian mobile (starts 6–9)
+  // 10-digit Indian mobile (must start with 6–9)
   if (digits.length === 10 && /^[6-9]/.test(digits)) {
     return `91${digits}`;
   }
-  // Already country-coded (e.g. 91 + 10 digits)
-  if (digits.length >= 11 && digits.length <= 15) {
+  // 12-digit Indian mobile with country code 91 (must start with 6–9 after 91)
+  if (digits.length === 12 && digits.startsWith("91") && /^[6-9]/.test(digits.slice(2))) {
     return digits;
   }
-  // 11–12 digit with accidental leading 91 / 0 already stripped
-  if (digits.length === 12 && digits.startsWith("91")) {
+  // Other international formats (11–15 digits)
+  if (digits.length >= 11 && digits.length <= 15 && !digits.startsWith("91")) {
     return digits;
   }
   return null;
+}
+
+export function formatE164Phone(phone: string): string | null {
+  const norm = normalizeWhatsAppPhone(phone);
+  return norm ? `+${norm}` : null;
 }
 
 export function isCloudApiCredentialError(message: string): boolean {

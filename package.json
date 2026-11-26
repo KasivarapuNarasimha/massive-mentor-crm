@@ -32,7 +32,8 @@
     "clean": "pnpm -r clean && rm -rf node_modules"
   },
   "devDependencies": {
-    "concurrently": "^9.1.0"
+    "concurrently": "^9.1.0",
+    "puppeteer-core": "^25.17.0"
   },
   "engines": {
     "node": ">=22.0.0",

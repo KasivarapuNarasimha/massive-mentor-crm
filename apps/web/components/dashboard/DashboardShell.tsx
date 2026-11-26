@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useRef, useEffect, useCallback } from "react";
+import React, { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
@@ -21,7 +21,7 @@ import {
 } from "@/lib/plan-entitlements";
 import { FeatureGate } from "@/components/billing/FeatureGate";
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
-import { canAccessPath, filterNavByModules, includeGrantedNavItem } from "@/lib/module-permissions";
+import { canAccessPath } from "@/lib/module-permissions";
 import { NAV_HIERARCHY, findActiveSubModuleId, type NavMainKey } from "@/lib/nav-hierarchy";
 import { FeatureSearch } from "@/components/dashboard/FeatureSearch";
 import { canViewTeamActivity } from "@/lib/team-activity-access";
@@ -198,15 +198,6 @@ const crmNavItems: NavItem[] = [
   },
 
   {
-    href: "/dashboard/clients",
-    label: "Clients",
-    icon: (
-      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 01-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
-      </svg>
-    ),
-  },
-  {
     href: "/dashboard/deals",
     label: "Deals",
     icon: (
@@ -221,6 +212,15 @@ const crmNavItems: NavItem[] = [
     icon: (
       <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+      </svg>
+    ),
+  },
+  {
+    href: "/dashboard/clients",
+    label: "Clients",
+    icon: (
+      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 01-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
       </svg>
     ),
   },
@@ -356,11 +356,7 @@ const crmNavItems: NavItem[] = [
 
 type ModuleDef = { key: string; label: string; enabled: boolean; route?: string; order?: number };
 
-const DEFAULT_ICON = (
-  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
-  </svg>
-);
+// DEFAULT_ICON cleaned
 
 /** Always available — never gated by plan, portal seed lag, or role */
 const SETTINGS_NAV: NavItem[] = [
@@ -876,235 +872,112 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     loadNotifs();
   };
 
-  /** Merge static nav with BusinessConfig modules (enabled + labels). Never industry-specific. */
-  const resolveNav = (items: NavItem[]): NavItem[] => {
-    if (!configModules) return items;
-    return items
-      .map((item) => {
-        const mod = configModules.find(
-          (m) => m.route === item.href || item.href.endsWith(`/${m.key}`) || m.key === "overview" && item.href === "/dashboard"
-        );
-        if (mod && mod.enabled === false) return null;
-        if (mod?.label) return { ...item, label: mod.label };
-        return item;
-      })
-      .filter(Boolean) as NavItem[];
-  };
-
-  // Prefer portal menus from DB config; one entry per route, unique React keys
-  const portalNav: NavItem[] | null = (() => {
-    if (!portal?.menus || portal.menus.length === 0) return null;
-    const seenRoutes = new Set<string>();
-    const items: NavItem[] = [];
-    const rolePrefix = portal.role || portal.portalKey || "portal";
-    for (const m of portal.menus) {
-      if (!m.route || seenRoutes.has(m.route)) continue;
-      seenRoutes.add(m.route);
-      const known =
-        [...navItems, ...crmNavItems].find((n) => n.href === m.route) || null;
-      items.push({
-        key: `${rolePrefix}:${m.key || m.route}`,
-        href: m.route,
-        label: m.label,
-        icon: known?.icon || DEFAULT_ICON,
-      });
-    }
-    // Always surface Field Sales for sales/admin roles (portal seed lag safety net)
-    const role = (portal.role || "").toLowerCase();
-    const fieldRoles = [
-      "ceo",
-      "owner",
-      "business_admin",
-      "admin",
-      "sales_manager",
-      "manager",
-      "sales_executive",
-      "super_admin",
-    ];
-    if (fieldRoles.includes(role) && !seenRoutes.has("/dashboard/field-sales")) {
-      const known = crmNavItems.find((n) => n.href === "/dashboard/field-sales");
-      items.push({
-        key: `${rolePrefix}:field_sales`,
-        href: "/dashboard/field-sales",
-        label:
-          role === "sales_executive"
-            ? "My Field Work"
-            : role === "sales_manager" || role === "manager"
-              ? "Team Locations"
-              : "Field Sales Map",
-        icon: known?.icon || DEFAULT_ICON,
-      });
-      seenRoutes.add("/dashboard/field-sales");
-    }
-
-    // Always surface Media Library for core CRM roles (portal seed lag safety net)
-    const mediaRoles = [
-      "ceo",
-      "owner",
-      "business_admin",
-      "admin",
-      "sales_manager",
-      "manager",
-      "sales_executive",
-      "marketing",
-      "super_admin",
-    ];
-    if (mediaRoles.includes(role) && !seenRoutes.has("/dashboard/media")) {
-      const known = crmNavItems.find((n) => n.href === "/dashboard/media");
-      const mediaItem: NavItem = {
-        key: `${rolePrefix}:media`,
-        href: "/dashboard/media",
-        label: "Media Library",
-        icon: known?.icon || DEFAULT_ICON,
-      };
-      // Insert after AI Sales / AI Assistant when present; otherwise after Deals/Reports; else append
-      const afterCandidates = [
-        "/dashboard/mentor",
-        "/dashboard/ai-sales",
-        "/dashboard/reports",
-        "/dashboard/deals",
-        "/dashboard/clients",
-        "/dashboard/leads",
-      ];
-      let insertAt = -1;
-      for (const href of afterCandidates) {
-        const idx = items.findIndex((n) => n.href === href);
-        if (idx >= 0) {
-          insertAt = idx + 1;
-          break;
-        }
-      }
-      if (insertAt >= 0) items.splice(insertAt, 0, mediaItem);
-      else items.push(mediaItem);
-      seenRoutes.add("/dashboard/media");
-    }
-
-    /**
-     * Business Admin / Owner / CEO: restore any implemented module that the member
-     * is granted but missing from a stale portal seed (e.g. Health, SWOT, Finance).
-     * Does NOT expand access for Sales Manager / SE / Marketing / etc.
-     * Appearance + Security stay under Settings (no duplicates).
-     */
-    const fullBusinessRoles = [
-      "ceo",
-      "owner",
-      "business_admin",
-      "admin",
-      "super_admin",
-    ];
-    if (fullBusinessRoles.includes(role)) {
-      const granted = portal.modules || [];
-      const catalog = [...navItems, ...crmNavItems];
-      for (const known of catalog) {
-        if (seenRoutes.has(known.href)) continue;
-        if (known.href === APPEARANCE_HREF) continue;
-        if (known.href === "/dashboard/security") continue;
-        if (!canAccessPath(known.href, granted, { loaded: true })) continue;
-        items.push({
-          key: `${rolePrefix}:mod:${known.href}`,
-          href: known.href,
-          label: known.label,
-          icon: known.icon || DEFAULT_ICON,
-        });
-        seenRoutes.add(known.href);
-      }
-    }
-
-    // Do not inject Appearance into primary portal menus — it lives under Settings below.
-    return items;
-  })();
+// resolveNav cleaned
 
   // null until portal loads; then use explicit array (may be empty) for fail-closed nav
   const moduleKeys = portal ? portal.modules || [] : null;
 
-  const withMediaBadge = (items: NavItem[]): NavItem[] =>
-    items.map((item) =>
-      item.href === "/dashboard/media" && mediaFileCount != null && mediaFileCount > 0
-        ? { ...item, badge: mediaFileCount }
-        : item
-    );
+  // Active role for permission checks
+  const activeRole = authRole || workspaceRole || portal?.role || user?.role;
 
-  const primaryNav = withMediaBadge(
-    filterNavByModules(
-      (portalNav || resolveNav(navItems)).filter((item) => item.href !== APPEARANCE_HREF),
-      moduleKeys
-    )
-  );
-  // When portal menus replace CRM nav, keep Security out of the flat CRM list if present —
-  // Settings section owns Appearance (+ Security for discovery).
-  const crmNav = withMediaBadge(
-    filterNavByModules(
-      (portalNav ? [] : resolveNav(crmNavItems)).filter(
-        (item) => item.href !== APPEARANCE_HREF && item.href !== "/dashboard/security"
-      ),
-      moduleKeys
-    )
-  );
-
-  const settingsNavFiltered = filterNavByModules(SETTINGS_NAV, moduleKeys);
-
-  /** Flat list then split into CRM | ERP | Settings for sidebar clarity */
-  const allSidebarItems = (() => {
-    const merged = includeGrantedNavItem(
-      [...primaryNav, ...crmNav]
-        .filter((item) => item.href !== "/dashboard/team-chat" || chatEnabled)
-        .map((item) =>
-          item.href === "/dashboard/team-chat"
-            ? { ...item, badge: chatOverview.unreadTotal || undefined }
-            : item
+  // Master catalog of all implemented navigation items with canonical icons and labels
+  const ALL_CATALOG_NAV: NavItem[] = useMemo(
+    () => [
+      ...navItems,
+      ...crmNavItems,
+      ...ERP_PHASE2_ITEMS,
+      ERP_DASHBOARD_ITEM,
+      ...SETTINGS_NAV,
+      {
+        key: "settings:telephony-poc",
+        href: "/dashboard/settings/telephony/browser-dialer-poc",
+        label: "Browser Dialer POC",
+        icon: (
+          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z" />
+          </svg>
         ),
-      resolveNav(crmNavItems).find((item) => item.href === "/dashboard/quotations"),
-      moduleKeys
-    );
-    const seen = new Set(merged.map((i) => i.href));
-    // Explicit server grant; works with old portal menu seeds for every role.
-    if (chatEnabled && moduleKeys?.includes("team_chat") && !seen.has("/dashboard/team-chat")) {
-      merged.push({ href: "/dashboard/team-chat", label: "Team Chat", badge: chatOverview.unreadTotal || undefined,
-        icon: <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeWidth={2} d="M4 4h16v12H8l-4 4V4Z"/></svg> });
-      seen.add("/dashboard/team-chat");
-    }
-    const canErpDash =
-      !moduleKeys ||
-      moduleKeys.includes("erp") ||
-      moduleKeys.includes("finance") ||
-      moduleKeys.includes("approvals");
-    if (canErpDash && !seen.has("/dashboard/erp")) {
-      merged.push(ERP_DASHBOARD_ITEM);
-      seen.add("/dashboard/erp");
-    }
-    const canAllErpOps =
-      !moduleKeys || moduleKeys.includes("erp") || moduleKeys.includes("finance");
-    for (const item of ERP_PHASE2_ITEMS) {
-      if (seen.has(item.href)) continue;
-      const allowed =
-        canAllErpOps || (!!moduleKeys && moduleKeys.includes(item.moduleKey));
-      if (!allowed) continue;
-      merged.push({
-        key: item.key,
-        href: item.href,
-        label: item.label,
-        icon: item.icon,
-      });
-      seen.add(item.href);
-    }
-    return merged;
-  })();
+      },
+    ],
+    []
+  );
 
-  const crmSectionNav = allSidebarItems.filter((i) => navSectionFor(i.href) === "crm");
-  const erpSectionNav = allSidebarItems
-    .filter((i) => navSectionFor(i.href) === "erp")
-    .sort((a, b) => {
-      const ia = ERP_NAV_ORDER.indexOf(a.href);
-      const ib = ERP_NAV_ORDER.indexOf(b.href);
-      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
-    });
-  const settingsSectionNav = (() => {
-    const fromMain = allSidebarItems.filter((i) => navSectionFor(i.href) === "settings");
-    const extras = settingsNavFiltered.filter(
-      (s) => !fromMain.some((m) => m.href === s.href)
-    );
-    return [...fromMain, ...extras];
-  })();
+  // Map of portal-customized labels and orders (if portal provides any custom overrides)
+  const portalItemByHref = useMemo(() => {
+    const map = new Map<string, { label?: string; order?: number }>();
+    if (portal?.menus) {
+      for (const m of portal.menus) {
+        if (m.route) {
+          map.set(m.route.split("?")[0], { label: m.label, order: m.order });
+        }
+      }
+    }
+    return map;
+  }, [portal?.menus]);
+
+  /** Permissioned href → NavItem (canonical icons, portal labels, dynamic badges) */
+  const allowedNavByHref = useMemo(() => {
+    const map = new Map<string, NavItem>();
+
+    for (const rawItem of ALL_CATALOG_NAV) {
+      const base = rawItem.href.split("?")[0];
+      if (map.has(base)) continue;
+
+      // Special case: Team Chat dynamic enabled check
+      if (base === "/dashboard/team-chat" && !chatEnabled) {
+        continue;
+      }
+
+      // Check module and role permissions (fail closed until portal loads, except profile/appearance/dashboard)
+      const allowed = canAccessPath(base, moduleKeys, {
+        loaded: !!portal,
+        role: activeRole,
+      });
+      if (!allowed) continue;
+
+      // Dynamic badges
+      let badge: number | string | null | undefined = rawItem.badge;
+      if (base === "/dashboard/media" && mediaFileCount != null && mediaFileCount > 0) {
+        badge = mediaFileCount;
+      } else if (base === "/dashboard/team-chat" && chatOverview?.unreadTotal) {
+        badge = chatOverview.unreadTotal;
+      }
+
+      // Live portal label if configured; fallback to canonical label
+      const portalOverride = portalItemByHref.get(base);
+      const label = portalOverride?.label || rawItem.label;
+
+      map.set(base, {
+        ...rawItem,
+        label,
+        badge: badge || undefined,
+      });
+    }
+
+    return map;
+  }, [ALL_CATALOG_NAV, chatEnabled, chatOverview?.unreadTotal, moduleKeys, portal, activeRole, mediaFileCount, portalItemByHref]);
+
+  /** All allowed sidebar items */
+  const allSidebarItems: NavItem[] = useMemo(() => Array.from(allowedNavByHref.values()), [allowedNavByHref]);
+
+  const crmSectionNav: NavItem[] = useMemo(
+    () => allSidebarItems.filter((i: NavItem) => navSectionFor(i.href) === "crm"),
+    [allSidebarItems]
+  );
+
+  const erpSectionNav: NavItem[] = useMemo(
+    () =>
+      allSidebarItems
+        .filter((i: NavItem) => navSectionFor(i.href) === "erp")
+        .sort((a: NavItem, b: NavItem) => {
+          const ia = ERP_NAV_ORDER.indexOf(a.href);
+          const ib = ERP_NAV_ORDER.indexOf(b.href);
+          return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+        }),
+    [allSidebarItems]
+  );
+
+// settingsSectionNav cleaned
 
   const renderNavLink = (item: NavItem) => {
     const locked = isRouteLocked(item.href);
@@ -1155,14 +1028,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     );
   };
 
-  /** Permissioned href → NavItem (icons, portal labels, badges) */
-  const allowedNavByHref = (() => {
-    const map = new Map<string, NavItem>();
-    for (const item of [...allSidebarItems, ...settingsSectionNav]) {
-      if (!map.has(item.href)) map.set(item.href, item);
-    }
-    return map;
-  })();
+
 
   const activeSubModuleId = findActiveSubModuleId(pathname || "");
 
@@ -1184,8 +1050,8 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
 
   /** RBAC/portal path gate for Feature Search (plan locks still apply via FeatureGate on navigate). */
   const featureSearchCanAccess = useCallback(
-    (href: string) => canAccessPath(href, moduleKeys, { loaded: true }),
-    [moduleKeys]
+    (href: string) => canAccessPath(href, moduleKeys, { loaded: true, role: activeRole }),
+    [moduleKeys, activeRole]
   );
   // Prefer auth role (same source as TeamActivityToaster / PremiumDashboard)
   const featureSearchCanViewTeamActivity = canViewTeamActivity(
@@ -1224,15 +1090,15 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     if (!visibleSubs.length) return null;
 
     return (
-      <div className="mb-3">
+      <div className="mb-3.5">
         {!sidebarCollapsed && (
-          <div className="text-[10px] uppercase tracking-[0.08em] text-muted-foreground font-semibold mb-1.5 px-1">
+          <div className="text-[10px] uppercase tracking-[0.09em] text-zinc-400 dark:text-zinc-500 font-bold mb-1.5 px-2.5">
             {main.label}
           </div>
         )}
         {sidebarCollapsed && (
           <div
-            className="hidden lg:block mx-auto mb-1.5 h-px w-5 bg-border"
+            className="hidden lg:block mx-auto mb-2 h-px w-5 bg-border"
             aria-hidden
             title={main.label}
           />
@@ -1273,15 +1139,15 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                 <button
                   type="button"
                   onClick={() => toggleSubModule(sub.id)}
-                  className={`w-full flex items-center gap-2 px-2 py-1 rounded-md text-[11px] font-semibold tracking-wide transition-colors focus-ring ${
+                  className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-[12px] font-medium tracking-tight transition-colors focus-ring ${
                     expanded || features.some((f) => isActive(f.href))
-                      ? "text-foreground bg-muted"
-                      : "text-muted-foreground hover:text-foreground hover:bg-muted/70"
+                      ? "text-zinc-900 dark:text-zinc-100 bg-zinc-100/80 dark:bg-zinc-800/60 font-semibold"
+                      : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100/50 dark:hover:bg-zinc-800/30"
                   }`}
                   aria-expanded={expanded}
                 >
                   <svg
-                    className={`w-3 h-3 shrink-0 transition-transform ${expanded ? "rotate-90" : ""}`}
+                    className={`w-3 h-3 shrink-0 text-zinc-400 transition-transform duration-150 ${expanded ? "rotate-90" : ""}`}
                     fill="none"
                     stroke="currentColor"
                     viewBox="0 0 24 24"
@@ -1295,12 +1161,12 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                     />
                   </svg>
                   <span className="flex-1 text-left truncate">{sub.label}</span>
-                  <span className="text-[10px] tabular-nums text-muted-foreground">
+                  <span className="text-[10px] tabular-nums font-medium text-zinc-400 dark:text-zinc-500 px-1.5 py-0.25 rounded bg-zinc-100 dark:bg-zinc-800/80">
                     {features.length}
                   </span>
                 </button>
                 {expanded && (
-                  <div className="mt-0.5 ml-1 pl-2 border-l border-border space-y-0.5">
+                  <div className="mt-0.5 ml-2 pl-2 border-l border-zinc-200 dark:border-zinc-800 space-y-0.5">
                     {features.map(renderNavLink)}
                   </div>
                 )}
@@ -1449,23 +1315,22 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
             </button>
             <Link
               href={portal?.homeRoute || "/dashboard"}
-              className="inline-flex items-center gap-2 font-semibold tracking-tight text-[15px] truncate focus-ring rounded-md text-foreground"
+              className="inline-flex items-center gap-2.5 font-semibold tracking-tight text-[14px] truncate focus-ring rounded-md text-foreground group"
             >
               <span
-                className="hidden sm:inline-flex h-6 w-6 items-center justify-center rounded bg-primary text-primary-foreground text-[11px] font-bold shrink-0"
+                className="inline-flex h-6 w-6 items-center justify-center rounded-[5px] bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 text-[11px] font-bold shrink-0 shadow-sm transition-transform group-hover:scale-105"
                 aria-hidden
               >
                 M
               </span>
-              <span className="sm:hidden text-primary font-bold">MM</span>
-              <span className="hidden sm:inline">Massive Mentor</span>
+              <span className="hidden sm:inline font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">Massive Mentor</span>
             </Link>
             {portal?.portalLabel ? (
-              <div className="hidden sm:block text-[10px] px-2 py-0.5 rounded border border-border bg-muted text-muted-foreground tracking-wide shrink-0 max-w-[160px] truncate font-medium">
+              <div className="hidden sm:inline-flex items-center text-[10px] px-2 py-0.5 rounded-full border border-zinc-200/80 dark:border-zinc-800 bg-zinc-100/70 dark:bg-zinc-800/60 text-zinc-600 dark:text-zinc-400 tracking-wide shrink-0 max-w-[160px] truncate font-medium">
                 {portal.portalLabel}
               </div>
             ) : (
-              <div className="hidden sm:block text-[10px] px-2 py-0.5 rounded border border-border bg-muted text-muted-foreground tracking-wide shrink-0 font-medium">
+              <div className="hidden sm:inline-flex items-center text-[10px] px-2 py-0.5 rounded-full border border-zinc-200/80 dark:border-zinc-800 bg-zinc-100/70 dark:bg-zinc-800/60 text-zinc-600 dark:text-zinc-400 tracking-wide shrink-0 font-medium">
                 CRM
               </div>
             )}
@@ -1654,16 +1519,16 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={() => setUserMenuOpen(!userMenuOpen)}
-              className="flex items-center gap-2 rounded-md focus-ring min-h-9 px-1 hover:bg-muted"
+              className="flex items-center gap-2 rounded-full focus-ring min-h-8 p-0.5 pr-2 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
               aria-haspopup="true"
               aria-expanded={userMenuOpen}
               aria-label="User menu"
               data-testid="user-menu"
             >
-              <div className="w-7 h-7 rounded-full bg-muted flex items-center justify-center text-xs font-medium text-foreground ring-1 ring-border">
+              <div className="w-7 h-7 rounded-full bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 flex items-center justify-center text-[11px] font-semibold ring-1 ring-zinc-200 dark:ring-zinc-700 shadow-sm">
                 {(user?.name || user?.email || "U")[0].toUpperCase()}
               </div>
-              <div className="hidden md:block text-[13px] text-muted-foreground max-w-[120px] truncate">
+              <div className="hidden md:block text-[12px] font-medium text-zinc-700 dark:text-zinc-300 max-w-[120px] truncate">
                 {user?.name || user?.email}
               </div>
             </button>
@@ -1811,17 +1676,29 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                 </button>
               </div>
               {portal && !sidebarCollapsed && (
-                <div className="mb-2.5 px-2.5 py-2 rounded-md bg-background-secondary border border-border text-[11px] text-muted-foreground">
-                  <div className="text-foreground font-medium truncate">{portal.businessName || portal.portalLabel}</div>
-                  <div className="mt-0.5 truncate text-muted-foreground capitalize">
-                    {portal.role?.replace(/_/g, " ")}
+                <div className="mb-2.5 px-2.5 py-2 rounded-lg bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-200/80 dark:border-zinc-800 text-[11px]">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div className="w-5 h-5 rounded-[4px] bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-[10px] font-bold flex items-center justify-center shrink-0">
+                      {(portal.businessName || portal.portalLabel || "M")[0].toUpperCase()}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-zinc-900 dark:text-zinc-100 font-semibold truncate leading-tight">
+                        {portal.businessName || portal.portalLabel}
+                      </div>
+                      <div className="flex items-center gap-1.5 mt-0.5">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                        <span className="text-[10px] text-zinc-500 capitalize truncate">
+                          {portal.role?.replace(/_/g, " ")}
+                        </span>
+                      </div>
+                    </div>
                   </div>
                   {portal.canSwitchWorkspace && (
                     <select
                       value={workspaceRole || portal.role}
                       disabled={portalLoading}
                       onChange={(e) => setWorkspaceRole(e.target.value)}
-                      className="md:hidden mt-2 w-full bg-card border border-border rounded-md px-2 py-2 text-xs text-foreground min-h-9"
+                      className="md:hidden mt-2 w-full bg-card border border-border rounded-md px-2 py-1.5 text-xs text-foreground min-h-8"
                       aria-label="Select role workspace"
                     >
                       {(portal.workspaceRoles?.length

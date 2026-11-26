@@ -61,6 +61,7 @@ const SECRET_KEYS = new Set([
   "accessToken",
   "refreshToken",
   "clientSecret",
+  "idToken",
   "apiKey",
   "apiSecret",
   "appSecret",

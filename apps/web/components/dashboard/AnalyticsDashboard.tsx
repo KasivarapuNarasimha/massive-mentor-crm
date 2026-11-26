@@ -247,27 +247,23 @@ export function AnalyticsDashboard() {
           {
             label: "Total leads",
             value: d?.totalLeads ?? 0,
-            tone: "border-border bg-card",
             href: "/dashboard/leads",
           },
           {
             label: "Pipeline value",
             value: d?.pipelineValue ?? 0,
             money: true,
-            tone: "border-border bg-card",
             href: "/dashboard/deals",
           },
           {
             label: "Won deals",
             value: d?.wonDeals ?? 0,
-            tone: "border-border bg-card",
             href: "/dashboard/deals?stage=closed_won",
           },
           {
             label: "Win rate",
             value: d?.conversionRate ?? 0,
             suffix: "%",
-            tone: "border-border bg-card",
             href: "/dashboard/deals",
           },
         ].map((k) => (
@@ -275,12 +271,12 @@ export function AnalyticsDashboard() {
             key={k.label}
             type="button"
             onClick={() => router.push(k.href)}
-            className={`group text-left rounded-md border ${k.tone} p-3 focus-ring min-h-[76px] shadow-none`}
+            className="group text-left rounded-lg border border-border/70 bg-card p-3.5 focus-ring shadow-[0_1px_2px_rgba(0,0,0,0.02)] hover:border-border transition-all active:scale-[0.99]"
           >
-            <div className="text-[11px] font-medium text-muted-foreground">
+            <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-muted-foreground group-hover:text-primary transition-colors">
               {k.label}
             </div>
-            <div className="mt-1.5 text-lg sm:text-xl font-semibold text-foreground tracking-tight tabular-nums">
+            <div className="mt-1 text-xl sm:text-2xl font-bold text-foreground tracking-tight tabular-nums">
               {k.money ? (
                 <span key={k.value}>{fmtMoney(k.value, currency)}</span>
               ) : (

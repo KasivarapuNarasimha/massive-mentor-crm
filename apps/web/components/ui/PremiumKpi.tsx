@@ -129,11 +129,11 @@ export function PremiumKpi({
   const body = (
     <>
       <div className="flex items-start justify-between gap-2">
-        <span className="text-[11px] font-medium text-muted-foreground leading-tight">
+        <span className="text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground leading-tight">
           {label}
         </span>
         {icon ? (
-          <span className="flex h-7 w-7 items-center justify-center rounded-md bg-muted border border-border text-muted-foreground">
+          <span className="flex h-6 w-6 items-center justify-center rounded-[5px] bg-zinc-100 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400 shrink-0">
             {icon}
           </span>
         ) : null}
@@ -146,8 +146,8 @@ export function PremiumKpi({
         </div>
       ) : (
         <>
-          <div className="mt-2 flex items-end justify-between gap-2">
-            <div className="text-xl font-semibold tabular-nums tracking-tight text-foreground leading-none">
+          <div className="mt-2.5 flex items-end justify-between gap-2">
+            <div className="text-2xl font-semibold tabular-nums tracking-tight text-foreground leading-none">
               {display}
             </div>
             {sparkline && sparkline.length > 1 ? (
@@ -155,14 +155,16 @@ export function PremiumKpi({
             ) : null}
           </div>
 
-          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 min-h-[1.125rem]">
+          <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 min-h-[1.25rem]">
             {growth != null ? (
               <span
-                className={`inline-flex items-center gap-1 text-[11px] font-medium tabular-nums ${
-                  growth >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"
+                className={`inline-flex items-center gap-1 text-[10px] font-medium font-mono tabular-nums px-1.5 py-0.5 rounded border ${
+                  growth >= 0
+                    ? "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border-emerald-200/80 dark:border-emerald-800/60"
+                    : "bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-400 border-red-200/80 dark:border-red-800/60"
                 }`}
               >
-                <span aria-hidden>{growth >= 0 ? "▲" : "▼"}</span>
+                <span aria-hidden>{growth >= 0 ? "↑" : "↓"}</span>
                 {Math.abs(growth)}%
               </span>
             ) : (
@@ -170,7 +172,7 @@ export function PremiumKpi({
             )}
             {previous != null && (
               <span className="text-[11px] text-muted-foreground">
-                vs {formatMoney ? formatMoney(previous) : previous.toLocaleString("en-IN")} prior
+                vs {formatMoney ? formatMoney(previous) : previous.toLocaleString("en-IN")}
               </span>
             )}
             {previous == null && growth != null && (
@@ -183,7 +185,7 @@ export function PremiumKpi({
   );
 
   const cls = [
-    "mm-kpi-card mm-card-hover group relative focus-ring",
+    "mm-kpi-card mm-card-hover group relative focus-ring rounded-lg border border-border bg-card p-3.5 shadow-sm hover:border-zinc-300 dark:hover:border-zinc-700 transition-all",
     className,
   ].join(" ");
 

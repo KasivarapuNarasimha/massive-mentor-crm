@@ -239,6 +239,15 @@ function maskConfig(provider: string, cfg: Record<string, unknown>) {
       preferredMode: preferred,
     };
   }
+  if (provider === "google_calendar") {
+    return {
+      hasAccessToken: !!cfg.accessToken,
+      hasRefreshToken: !!cfg.refreshToken,
+      email: cfg.email ? String(cfg.email) : null,
+      expiryDate: cfg.expiryDate ? Number(cfg.expiryDate) : null,
+      scopes: cfg.scopes ? String(cfg.scopes) : null,
+    };
+  }
   return { configuredKeys: Object.keys(cfg) };
 }
 
@@ -678,11 +687,52 @@ export async function sendWhatsAppMessage(
   userId: string,
   to: string,
   message: string,
-  opts?: { contactId?: string; templateName?: string; templateParams?: string[] }
+  opts?: {
+    contactId?: string;
+    templateName?: string;
+    templateLanguage?: string;
+    templateParams?: string[];
+  }
 ) {
-  const { resolveWhatsAppMode, prepareBasicWhatsAppOpen } = await import(
+  const { resolveWhatsAppMode, prepareBasicWhatsAppOpen, normalizeWhatsAppPhone } = await import(
     "./whatsapp-mode.service.js"
   );
+
+  // 1. Mandatory Customer Opt-in Consent Verification (Tenant-scoped & Auditable)
+  if (opts?.contactId) {
+    const businessId = await getUserBusinessId(userId);
+    const contact = await prisma.contact.findFirst({
+      where: {
+        id: opts.contactId,
+        ...(businessId ? { businessId } : { userId }),
+      },
+      select: { id: true, businessId: true, customFields: true },
+    });
+    if (!contact) {
+      throw new Error(
+        "CONTACT_NOT_FOUND: Target CRM contact does not exist or does not belong to your workspace."
+      );
+    }
+    const custom = (contact.customFields || {}) as Record<string, unknown>;
+    const hasExplicitConsent =
+      custom.explicitConsent === true ||
+      custom.whatsappConsent === true ||
+      custom.optIn === true;
+    if (!hasExplicitConsent) {
+      throw new Error(
+        "CONSENT_REQUIRED: Customer messaging consent is absent or unverified for this contact. A generic opt-in tag alone does not authorize sending; explicit auditable consent evidence (explicitConsent: true) must be recorded."
+      );
+    }
+  }
+
+  // 2. Recipient Phone Number Normalization
+  const cleanPhone = normalizeWhatsAppPhone(to);
+  if (!cleanPhone) {
+    throw new Error(
+      "INVALID_PHONE: Recipient phone number is invalid. Indian mobile numbers must be 10 digits starting with 6–9, or valid E.164 format."
+    );
+  }
+
   const modeInfo = await resolveWhatsAppMode(userId);
 
   // Render template vars when contact known
@@ -708,7 +758,7 @@ export async function sendWhatsAppMessage(
     // Templates require Cloud API — ignore templateName in basic mode
     const basic = await prepareBasicWhatsAppOpen(userId, {
       contactId: opts?.contactId,
-      to,
+      to: cleanPhone,
       message: body || "Hello",
     });
     return {
@@ -722,12 +772,16 @@ export async function sendWhatsAppMessage(
 
   const { sendWhatsAppCloudMessage } = await import("./whatsapp.service.js");
   try {
+    const lang =
+      opts?.templateLanguage ||
+      (opts?.templateName === "appointment_confirmation" ? "en_US" : "en");
     const record = await sendWhatsAppCloudMessage({
       userId,
-      to,
+      to: cleanPhone,
       body,
       contactId: opts?.contactId,
       templateName: opts?.templateName,
+      templateLanguage: lang,
       templateParams: opts?.templateParams,
     });
     return {
@@ -744,7 +798,7 @@ export async function sendWhatsAppMessage(
     if (isCloudApiCredentialError(msg)) {
       const basic = await prepareBasicWhatsAppOpen(userId, {
         contactId: opts?.contactId,
-        to,
+        to: cleanPhone,
         message: body || "Hello",
       });
       return {
@@ -760,7 +814,7 @@ export async function sendWhatsAppMessage(
     try {
       const basic = await prepareBasicWhatsAppOpen(userId, {
         contactId: opts?.contactId,
-        to,
+        to: cleanPhone,
         message: body || "Hello",
       });
       return {
@@ -785,10 +839,35 @@ export async function sendGmail(_userId: string, _to: string, _subject: string, 
 }
 
 export async function createCalendarEvent(
-  _userId: string,
-  _event: { title: string; start: string; end?: string; attendees?: string[] }
+  userId: string,
+  event: { title: string; start: string; end?: string; attendees?: string[]; description?: string; createMeetLink?: boolean }
 ) {
-  throw new Error(
-    "Google Calendar is not enabled in this release. It will be available in a future update."
-  );
+  const { createGoogleCalendarEvent } = await import("./google-calendar.service.js");
+  const end =
+    event.end ||
+    new Date(new Date(event.start).getTime() + 30 * 60 * 1000).toISOString();
+  return createGoogleCalendarEvent(userId, {
+    title: event.title,
+    description: event.description,
+    start: event.start,
+    end,
+    attendees: event.attendees,
+    createMeetLink: event.createMeetLink,
+  });
+}
+
+export async function updateCalendarEvent(
+  userId: string,
+  eventId: string,
+  event: { title?: string; start?: string; end?: string; attendees?: string[]; description?: string; createMeetLink?: boolean }
+) {
+  const { updateGoogleCalendarEvent } = await import("./google-calendar.service.js");
+  return updateGoogleCalendarEvent(userId, eventId, {
+    title: event.title,
+    description: event.description,
+    start: event.start,
+    end: event.end,
+    attendees: event.attendees,
+    createMeetLink: event.createMeetLink,
+  });
 }

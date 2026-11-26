@@ -418,6 +418,7 @@ export default function ErpDashboardPage() {
             <h2 className="text-sm font-semibold text-foreground tracking-tight">Operations</h2>
             <div className="mt-2.5 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
               {[
+                { href: "/dashboard/erp/layout", label: "Plot Layout (Real Estate)" },
                 { href: "/dashboard/erp/products", label: "Products" },
                 { href: "/dashboard/erp/inventory", label: "Inventory" },
                 { href: "/dashboard/erp/warehouses", label: "Warehouses" },

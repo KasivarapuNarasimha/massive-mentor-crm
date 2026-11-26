@@ -287,6 +287,49 @@ export default function ClientsPage() {
         </button>
       </div>
 
+      {/* Contacts / Clients KPI Bar */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mb-4">
+        <div className="rounded-lg border border-border/70 bg-card p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+          <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">Total Clients</div>
+          <div className="text-2xl font-bold tabular-nums mt-1 text-foreground">
+            {isLoading ? "—" : clients.length.toLocaleString()}
+          </div>
+          <div className="text-[11px] text-muted-foreground mt-1">
+            Converted accounts in workspace
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-border/70 bg-card p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+          <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-emerald-600 dark:text-emerald-400">Active Accounts</div>
+          <div className="text-2xl font-bold tabular-nums mt-1 text-emerald-700 dark:text-emerald-400">
+            {isLoading ? "—" : clients.filter((c) => (c.status || "").toLowerCase() === "active").length.toLocaleString()}
+          </div>
+          <div className="text-[11px] text-muted-foreground mt-1">
+            Current active engagements
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-border/70 bg-card p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+          <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">Portfolio Value</div>
+          <div className="text-2xl font-bold tabular-nums mt-1 text-foreground">
+            {money(clients.reduce((s, c) => s + (c.value || 0), 0))}
+          </div>
+          <div className="text-[11px] text-muted-foreground mt-1">
+            Cumulative client contracts
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-border/70 bg-card p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+          <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">New / Won This Period</div>
+          <div className="text-2xl font-bold tabular-nums mt-1 text-foreground">
+            {isLoading ? "—" : clients.filter((c) => ["new", "won"].includes((c.status || "").toLowerCase())).length.toLocaleString()}
+          </div>
+          <div className="text-[11px] text-muted-foreground mt-1">
+            Recent account conversions
+          </div>
+        </div>
+      </div>
+
       <ExportFiltersBar
         module="clients"
         token={token}
@@ -408,44 +451,49 @@ export default function ClientsPage() {
                 </thead>
                 <tbody>
                   {filteredClients.map((client) => (
-                    <tr key={client.id}>
-                      <td>
-                        <div>
-                          <div className="font-medium text-foreground">{client.name}</div>
-                          {client.email && (
-                            <div className="text-xs text-muted-foreground">{client.email}</div>
-                          )}
+                    <tr key={client.id} className="hover:bg-muted/20 transition-colors">
+                      <td className="py-2.5">
+                        <div className="flex items-center gap-2.5">
+                          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-muted border border-border/70 text-[11px] font-semibold text-foreground">
+                            {(client.name || "C").slice(0, 2).toUpperCase()}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="font-medium text-foreground text-sm truncate">{client.name}</div>
+                            {client.email && (
+                              <div className="text-xs text-muted-foreground truncate">{client.email}</div>
+                            )}
+                          </div>
                         </div>
                       </td>
-                      <td className="text-muted-foreground">{client.company || "-"}</td>
+                      <td className="text-muted-foreground text-sm">{client.company || "—"}</td>
                       <td>
-                        <span className="mm-badge">
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium border border-border/70 bg-muted/40 text-foreground capitalize">
                           {client.status}
                         </span>
                       </td>
-                      <td className="text-foreground tabular-nums">
-                        {client.value != null ? money(client.value) : "-"}
+                      <td className="text-foreground font-semibold tabular-nums text-sm">
+                        {client.value != null ? money(client.value) : "—"}
                       </td>
-                      <td className="text-right space-x-1.5">
+                      <td className="text-right space-x-1.5 whitespace-nowrap">
                         {client.phone && (
                           <button
                             onClick={() => openDialer(client.phone!, client)}
-                            className="mm-btn h-8 min-h-8 px-2.5 text-xs bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 font-semibold"
+                            className="px-2.5 py-1 text-xs font-medium bg-muted/60 hover:bg-muted text-foreground rounded-md border border-border/70 transition-colors"
                             title="Click to Call"
                           >
-                            📞 Call
+                            Call
                           </button>
                         )}
                         <button
                           onClick={() => openEdit(client)}
-                          className="mm-btn mm-btn-secondary h-8 min-h-8 px-2.5 text-xs"
+                          className="px-2.5 py-1 text-xs font-medium text-primary hover:text-primary-hover bg-primary/5 hover:bg-primary/10 rounded-md border border-primary/20 transition-colors"
                         >
                           Edit
                         </button>
                         {(role === "manager" || role === "admin" || role === "business_admin") && (
                           <button
                             onClick={() => handleDelete(client.id, client.name)}
-                            className="mm-btn mm-btn-danger h-8 min-h-8 px-2.5 text-xs"
+                            className="px-2.5 py-1 text-xs font-medium text-destructive hover:bg-destructive/10 rounded-md border border-destructive/20 transition-colors"
                           >
                             Delete
                           </button>

@@ -44,6 +44,13 @@ const envSchema = z.object({
   OPENAI_API_KEY: z.string().optional(),
   OPENAI_MODEL: z.string().default('gpt-4o-mini'),
 
+  // Voice & Speech Configuration (ElevenLabs)
+  VOICE_PROVIDER: z.enum(['elevenlabs', 'mock']).default('elevenlabs'),
+  ELEVENLABS_API_KEY: z.string().optional(),
+  ELEVENLABS_VOICE_ID: z.string().default('zmh5xhBvMzqR4ZlXgcgL'),
+  ELEVENLABS_TTS_MODEL_ID: z.string().default('eleven_v4_turbo'),
+  ELEVENLABS_STT_MODEL_ID: z.string().default('scribe_v3'),
+
   // Server
   PORT: z.coerce.number().default(4000),
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
@@ -126,6 +133,11 @@ const envSchema = z.object({
   FIREBASE_SERVICE_ACCOUNT_JSON: z.string().optional(),
   /// Optional override; otherwise read from service account project_id
   FIREBASE_PROJECT_ID: z.string().optional(),
+
+  // —— Google OAuth 2.0 Web Client (Google Calendar Integration) ——
+  GOOGLE_CLIENT_ID: z.string().optional(),
+  GOOGLE_CLIENT_SECRET: z.string().optional(),
+  GOOGLE_REDIRECT_URI: z.string().optional(),
 });
 
 // Custom refinement for AI provider key validation

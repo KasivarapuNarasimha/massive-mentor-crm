@@ -171,16 +171,16 @@ export function FeatureSearch({
           }}
           placeholder={placeholder}
           autoComplete="off"
-          className={`w-full pl-8 pr-12 rounded-md bg-white dark:bg-card border border-border text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary focus-ring ${
+          className={`w-full pl-8 pr-12 rounded-md bg-white dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/20 transition-all ${
             size === "lg"
-              ? "h-11 sm:h-12 text-sm sm:text-[0.9375rem]"
-              : "h-9 text-xs"
+              ? "h-10 sm:h-11 text-sm shadow-sm"
+              : "h-8 text-xs"
           }`}
           aria-autocomplete="list"
           aria-controls="mm-feature-search-results"
           aria-expanded={showPanel}
         />
-        <kbd className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 hidden sm:inline-flex items-center gap-0.5 rounded border border-border bg-muted px-1.5 py-0.5 text-[9px] text-muted-foreground font-medium">
+        <kbd className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 hidden sm:inline-flex items-center gap-0.5 rounded border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/80 px-1.5 py-0.5 text-[9px] text-zinc-500 font-mono font-medium shadow-[0_1px_1px_rgba(0,0,0,0.04)]">
           ⌘K
         </kbd>
       </div>
@@ -189,12 +189,12 @@ export function FeatureSearch({
         <div
           id="mm-feature-search-results"
           role="listbox"
-          className={`absolute z-50 left-0 right-0 mt-1 overflow-y-auto rounded-md border border-border bg-card shadow-md py-1 ${
+          className={`absolute z-50 left-0 right-0 mt-1.5 overflow-y-auto rounded-lg border border-zinc-200 dark:border-zinc-800 bg-card shadow-lg py-1.5 ${
             size === "lg" ? "max-h-80" : "max-h-72"
           }`}
         >
           {results.length === 0 ? (
-            <div className="px-3 py-3 text-xs text-muted-foreground">No matching features</div>
+            <div className="px-3 py-3 text-xs text-muted-foreground text-center">No matching features</div>
           ) : (
             results.map((r, idx) => (
               <button
@@ -204,8 +204,10 @@ export function FeatureSearch({
                 aria-selected={idx === activeIdx}
                 onMouseEnter={() => setActiveIdx(idx)}
                 onClick={() => go(r)}
-                className={`w-full text-left px-3 py-2.5 transition-colors ${
-                  idx === activeIdx ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted/70"
+                className={`w-[calc(100%-8px)] mx-1 text-left px-2.5 py-2 rounded-md transition-colors ${
+                  idx === activeIdx
+                    ? "bg-zinc-100 dark:bg-zinc-800 text-foreground font-medium"
+                    : "text-muted-foreground hover:bg-zinc-50 dark:hover:bg-zinc-800/50"
                 }`}
               >
                 <div className="text-xs font-medium text-foreground truncate">{r.label}</div>

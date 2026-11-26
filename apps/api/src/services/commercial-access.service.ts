@@ -4,7 +4,7 @@ import type { LeadWriteContext } from "./tenant-scope.service.js";
 import { getStrictRequestContext } from "./strict-request-context.service.js";
 import { modulesForTemplate, parseBusinessModuleAccess, parseMemberPermissions } from "./permissions.service.js";
 
-import { isCommercialAction, commercialRoleEligible, moduleForCommercialAction, commercialActionsFromPermissions, type CommercialAction, type CommercialModule } from "./commercial-policy.js";
+import { isCommercialAction, commercialRoleEligible, moduleForCommercialAction, commercialActionsFromPermissions, COMMERCIAL_ACTIONS, type CommercialAction, type CommercialModule } from "./commercial-policy.js";
 export type { CommercialModule } from "./commercial-policy.js";
 const WRITE_ROLES = new Set(["ceo", "owner", "business_admin", "admin", "finance", "super_admin"]);
 
@@ -84,10 +84,25 @@ async function resolveAccess(
   const capped = module === "quotations"
     ? (rawPolicy as { customized?: boolean } | null)?.customized && !enabled?.includes(module)
     : businessPolicy?.customized && !businessPolicy.enabled.includes(module);
-  if (!modules.includes(module) || capped) {
+  const isAdminRole = ["business_admin", "owner", "ceo", "admin"].includes(role);
+  const effectiveModules = (isAdminRole && !capped && !modules.includes("quotations"))
+    ? [...modules, "quotations"]
+    : modules;
+  if (!effectiveModules.includes(module) || capped) {
     throw new CommercialAccessError("Commercial module not enabled for this membership/workspace");
   }
-  return Object.freeze({ userId, businessId, role, permissions: member.permissions });
+
+  // Synthesize admin permissions if uncustomized, granting eligible commercial actions
+  const memberCustomized = (member.permissions as { customized?: boolean } | null)?.customized === true;
+  const effectivePermissions = (isAdminRole && !memberCustomized)
+    ? {
+        customized: false,
+        modules: effectiveModules,
+        commercialActions: COMMERCIAL_ACTIONS.filter(act => commercialRoleEligible(role, act))
+      }
+    : member.permissions;
+
+  return Object.freeze({ userId, businessId, role, permissions: effectivePermissions });
 }
 
 /** Pass the caller transaction for write-time checks; root reads are preflight only.

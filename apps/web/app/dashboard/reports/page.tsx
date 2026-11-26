@@ -210,63 +210,69 @@ export default function ReportsPage() {
       </div>
 
       <div className="mm-card p-4 sm:p-5 mb-4">
-        <h3 className="text-sm font-semibold mb-3">Export</h3>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap gap-2">
+        <div className="flex items-center justify-between mb-3">
+          <div>
+            <h3 className="text-sm font-semibold text-foreground">Data Export</h3>
+            <p className="text-xs text-muted-foreground mt-0.5">Export workspace records in CSV (spreadsheet) or PDF format</p>
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2">
           <button
             type="button"
             onClick={() => exportCsv("lead")}
-            className="mm-btn mm-btn-secondary h-9 touch-manipulation"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-border/80 bg-background hover:bg-muted/40 text-foreground transition-colors"
           >
-            Export Leads CSV
+            <span>↓</span> Leads CSV
           </button>
           <button
             type="button"
             onClick={() => exportCsv("client")}
-            className="mm-btn mm-btn-secondary h-9 touch-manipulation"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-border/80 bg-background hover:bg-muted/40 text-foreground transition-colors"
           >
-            Export Clients CSV
+            <span>↓</span> Clients CSV
           </button>
           <button
             type="button"
             onClick={() => exportCsv("deal")}
-            className="mm-btn mm-btn-secondary h-9 touch-manipulation"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-border/80 bg-background hover:bg-muted/40 text-foreground transition-colors"
           >
-            Export Deals CSV
+            <span>↓</span> Deals CSV
           </button>
           <button
             type="button"
             onClick={() => exportCsv()}
-            className="mm-btn mm-btn-secondary h-9 touch-manipulation"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-border/80 bg-background hover:bg-muted/40 text-foreground transition-colors"
           >
-            Export All CSV
+            <span>↓</span> All Records CSV
           </button>
+          <span className="w-px h-6 bg-border mx-1 self-center hidden sm:block" />
           <button
             type="button"
             onClick={() => exportPdf("lead")}
-            className="mm-btn mm-btn-secondary h-9 touch-manipulation"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-border/80 bg-background hover:bg-muted/40 text-foreground transition-colors"
           >
-            Export Leads PDF
+            <span>📄</span> Leads PDF
           </button>
           <button
             type="button"
             onClick={() => exportPdf("client")}
-            className="mm-btn mm-btn-secondary h-9 touch-manipulation"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-border/80 bg-background hover:bg-muted/40 text-foreground transition-colors"
           >
-            Export Clients PDF
+            <span>📄</span> Clients PDF
           </button>
           <button
             type="button"
             onClick={() => exportPdf("deal")}
-            className="mm-btn mm-btn-secondary h-9 touch-manipulation"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-border/80 bg-background hover:bg-muted/40 text-foreground transition-colors"
           >
-            Export Deals PDF
+            <span>📄</span> Deals PDF
           </button>
           <button
             type="button"
             onClick={() => exportPdf()}
-            className="mm-btn mm-btn-secondary h-9 touch-manipulation"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-border/80 bg-background hover:bg-muted/40 text-foreground transition-colors"
           >
-            Export All PDF
+            <span>📄</span> All Records PDF
           </button>
         </div>
       </div>
