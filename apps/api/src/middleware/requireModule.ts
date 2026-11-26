@@ -76,7 +76,7 @@ export async function requireModuleFromPath(
       } catch {
         return res.status(403).json({ success: false, error: "Active membership in an active workspace required", code: "STRICT_WORKSPACE_FORBIDDEN" });
       }
-      const keys = await getMemberModuleKeys(req.user.id, context.businessId, context);
+      const keys = await getMemberModuleKeys(req.user.id, context.businessId);
       const required = strictModule === "__crm_contacts__" ? ["leads", "clients"] :
         strictModule === "__ai_any__" ? ["mentor", "ai_sales", "marketing", "swot", "roadmap"] : [strictModule];
       if (!required.some(key => keys.includes(key))) {

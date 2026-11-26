@@ -209,9 +209,9 @@ function contactVisibilityWhere(visibleUserIds: string[]): Record<string, unknow
  * ⚠️ Do NOT use this where clause on Deal / Task / Meeting / Document —
  * those models have no `assignedTo` field. Use `buildOwnedEntityScope` instead.
  */
-export async function buildCrmScope(userId: string): Promise<CrmScope> {
-  const businessId = await getUserBusinessId(userId);
-  const role = await resolveActorRole(userId);
+export async function buildCrmScope(userId: string, writeContext?: LeadWriteContext): Promise<CrmScope> {
+  const businessId = writeContext?.businessId ?? (await getUserBusinessId(userId));
+  const role = writeContext?.role ?? (await resolveActorRole(userId));
   const tenant = tenantWhereClause(userId, businessId);
 
   // Super admin platform ops may still be bound to a customer business via membership

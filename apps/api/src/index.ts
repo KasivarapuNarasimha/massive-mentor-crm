@@ -335,7 +335,6 @@ app.use("/api/demo", demoRoutes);
 // Module permission gate — path → CrmModule; Super Admin catalog is DB-seeded
 import { requireModuleFromPath } from "./middleware/requireModule.js";
 import { requireAuth as requireAuthMw } from "./middleware/auth.js";
-import teamChatRoutes from "./routes/team-chat.routes.js";
 
 // Mount API routes (auth + module gate on tenant CRM surfaces)
 app.use("/api/auth", authRoutes);
