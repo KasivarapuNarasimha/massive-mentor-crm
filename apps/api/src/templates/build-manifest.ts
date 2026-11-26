@@ -1,4 +1,4 @@
-﻿import type { IndustryTemplateManifest } from "../types/template-manifest.js";
+import type { IndustryTemplateManifest } from "../types/template-manifest.js";
 
 const DEFAULT_PERMISSIONS = [
   "contacts.read",
@@ -550,7 +550,7 @@ function defaultDashboards(extraWidgets: Widget[] = []): IndustryTemplateManifes
       key: "business_admin",
       label: "Admin Dashboard",
       description: "CRM operations and team activity",
-      roles: ["business_admin", "admin"],
+      roles: ["business_admin", "admin", "owner"],
       isDefault: true,
       widgets: [
         ...sharedKpis,
@@ -790,7 +790,7 @@ function defaultPortals(): PortalDef[] {
       key: "ceo",
       label: "CEO Portal",
       description: "Full company insights, strategy, and executive AI",
-      roles: ["ceo", "owner"],
+      roles: ["ceo"],
       homeRoute: "/dashboard",
       defaultDashboardKey: "ceo",
       menus: withCommon([
@@ -829,7 +829,7 @@ function defaultPortals(): PortalDef[] {
       key: "business_admin",
       label: "Business Admin Portal",
       description: "Full business management, CRM, strategy, and AI modules",
-      roles: ["business_admin", "admin"],
+      roles: ["business_admin", "admin", "owner"],
       homeRoute: "/dashboard",
       defaultDashboardKey: "business_admin",
       menus: withCommon([
@@ -882,15 +882,19 @@ function defaultPortals(): PortalDef[] {
       menus: withCommon([
         menu("overview", "Sales Dashboard", "/dashboard", 1),
         menu("leads", "All Leads", "/dashboard/leads", 2, ["contacts.read"]),
-        menu("deals", "All Deals", "/dashboard/deals", 3, ["deals.read"]),
-        menu("team", "Sales Team", "/dashboard/team", 4),
-        menu("tasks", "Tasks", "/dashboard/tasks", 5, ["tasks.read"]),
-        menu("meetings", "Meetings", "/dashboard/meetings", 6),
-        menu("reports", "Reports", "/dashboard/reports", 7, ["reports.read"]),
-        menu("ai_sales", "AI Sales & Forecast", "/dashboard/ai-sales", 8, ["ai.use"]),
-        menu("media", "Media Library", "/dashboard/media", 9),
-        menu("whatsapp", "WhatsApp", "/dashboard/whatsapp", 9),
-        menu("field_sales", "Team Locations", "/dashboard/field-sales", 10),
+        menu("assignments", "Assignments", "/dashboard/assignments", 3, ["contacts.read"]),
+        menu("deals", "All Deals", "/dashboard/deals", 4, ["deals.read"]),
+        menu("clients", "Clients", "/dashboard/clients", 5, ["contacts.read"]),
+        menu("team", "Sales Team", "/dashboard/team", 6),
+        menu("tasks", "Tasks", "/dashboard/tasks", 7, ["tasks.read"]),
+        menu("meetings", "Meetings", "/dashboard/meetings", 8),
+        menu("notes", "Notes", "/dashboard/notes", 9, ["contacts.read"]),
+        menu("documents", "Documents", "/dashboard/documents", 10, ["contacts.read"]),
+        menu("reports", "Reports", "/dashboard/reports", 11, ["reports.read"]),
+        menu("ai_sales", "AI Sales & Forecast", "/dashboard/ai-sales", 12, ["ai.use"]),
+        menu("media", "Media Library", "/dashboard/media", 13),
+        menu("whatsapp", "WhatsApp", "/dashboard/whatsapp", 13),
+        menu("field_sales", "Team Locations", "/dashboard/field-sales", 14),
       ]),
       actions: [
         { key: "new_lead", label: "New Lead", type: "create", route: "/dashboard/leads", permission: "contacts.write", order: 1 },
@@ -912,14 +916,18 @@ function defaultPortals(): PortalDef[] {
       menus: withCommon([
         menu("overview", "My Dashboard", "/dashboard", 1),
         menu("leads", "My Leads", "/dashboard/leads", 2, ["contacts.read"]),
-        menu("deals", "My Deals", "/dashboard/deals", 3, ["deals.read"]),
-        menu("tasks", "My Tasks", "/dashboard/tasks", 4, ["tasks.read"]),
-        menu("meetings", "My Meetings", "/dashboard/meetings", 5),
-        menu("field_sales", "My Field Work", "/dashboard/field-sales", 6),
-        menu("ai_sales", "WhatsApp AI & Sales Tools", "/dashboard/ai-sales", 7, ["ai.use"]),
-        menu("mentor", "AI Assistant", "/dashboard/mentor", 8, ["ai.use"]),
-        menu("media", "Media Library", "/dashboard/media", 9),
-        menu("whatsapp", "WhatsApp", "/dashboard/whatsapp", 9),
+        menu("assignments", "Assignments", "/dashboard/assignments", 3, ["contacts.read"]),
+        menu("deals", "My Deals", "/dashboard/deals", 4, ["deals.read"]),
+        menu("clients", "Clients", "/dashboard/clients", 5, ["contacts.read"]),
+        menu("tasks", "My Tasks", "/dashboard/tasks", 6, ["tasks.read"]),
+        menu("meetings", "My Meetings", "/dashboard/meetings", 7),
+        menu("notes", "Notes", "/dashboard/notes", 8, ["contacts.read"]),
+        menu("documents", "Documents", "/dashboard/documents", 9, ["contacts.read"]),
+        menu("field_sales", "My Field Work", "/dashboard/field-sales", 10),
+        menu("ai_sales", "WhatsApp AI & Sales Tools", "/dashboard/ai-sales", 11, ["ai.use"]),
+        menu("mentor", "AI Assistant", "/dashboard/mentor", 12, ["ai.use"]),
+        menu("media", "Media Library", "/dashboard/media", 13),
+        menu("whatsapp", "WhatsApp", "/dashboard/whatsapp", 13),
       ]),
       actions: [
         { key: "new_lead", label: "Add Lead", type: "create", route: "/dashboard/leads", permission: "contacts.write", order: 1 },

@@ -6,6 +6,7 @@ import { env } from "../config/env.js";
 import { ensureDefaultBusiness, createBusinessWithTemplate } from "./business.service.js";
 import { recordAudit } from "./audit.service.js";
 import { resolveOrCreateCustomerOwner } from "./customer-owner.service.js";
+import { verifyGoogleIdToken, type VerifiedGoogleIdentity } from "./google-oauth.service.js";
 import type { PortalAudience } from "../types/portal.js";
 
 export type { PortalAudience };
@@ -49,6 +50,7 @@ export interface AuthResponse {
   user: AuthUser;
   token: string;
   portal: PortalAudience;
+  isNewUser?: boolean;
 }
 
 export type JwtPayload = {
@@ -114,12 +116,6 @@ export type AuthResponseWithSession = AuthResponse & {
 };
 
 export async function registerUser(input: RegisterInput): Promise<AuthResponse> {
-  // Defense in depth: public self-serve signup is disabled for sales-led SaaS
-  if (process.env.ALLOW_PUBLIC_REGISTER !== "true") {
-    throw new Error(
-      "Public registration is disabled. Contact Massive Mentor sales to start your CRM trial."
-    );
-  }
   const businessName = (input.businessName || input.name || "My Business").trim();
   const { resolveIndustryTemplate } = await import("./industry-template-resolve.service.js");
   const resolved = await resolveIndustryTemplate({
@@ -138,12 +134,23 @@ export async function registerUser(input: RegisterInput): Promise<AuthResponse> 
     industryLabel,
   });
 
-  // Create business + apply full industry template (fields, pipeline, dashboards, menus, AI pack, etc.)
+  // Create business with Free Plan (2 users max, 500 leads max, active)
   const business = await createBusinessWithTemplate({
     ownerUserId: owner.userId,
     businessName,
     templateSlug,
     memberRole: "business_admin",
+    plan: "free",
+    planStatus: "active",
+    isTrial: false,
+    maxUsers: 2,
+    settings: {
+      signupMethod: "email",
+      emailVerified: false,
+      onboardingCompleted: false,
+      tourCompleted: false,
+      businessCategory: templateSlug,
+    },
   });
 
   await recordAudit({
@@ -158,6 +165,8 @@ export async function registerUser(input: RegisterInput): Promise<AuthResponse> 
       industryLabel,
       businessName,
       reusedUser: owner.reusedUser,
+      plan: "free",
+      signupMethod: "email",
     },
   });
 
@@ -174,6 +183,7 @@ export async function registerUser(input: RegisterInput): Promise<AuthResponse> 
     },
     token,
     portal: "customer",
+    isNewUser: true,
   };
 }
 
@@ -613,5 +623,196 @@ export function verifyToken(
   } catch (error) {
     if (error instanceof Error && error.message.includes("not valid for")) throw error;
     throw new Error("Invalid or expired token");
+  }
+}
+
+export type GoogleAuthInput = {
+  credential?: string;
+  token?: string;
+  verifiedIdentity?: VerifiedGoogleIdentity;
+  picture?: string;
+  businessName?: string;
+  templateSlug?: string;
+};
+
+export async function authWithGoogle(input: GoogleAuthInput): Promise<AuthResponse> {
+  let email: string | undefined;
+  let name: string | undefined;
+  let googleId: string | undefined;
+
+  if (input.verifiedIdentity) {
+    email = input.verifiedIdentity.email;
+    name = input.verifiedIdentity.name ?? undefined;
+    googleId = input.verifiedIdentity.googleId;
+  } else {
+    const rawToken = input.credential || input.token;
+    if (!rawToken || typeof rawToken !== "string") {
+      throw new Error("Verified Google authentication is required");
+    }
+    const verified = await verifyGoogleIdToken(rawToken);
+    email = verified.email;
+    name = verified.name ?? undefined;
+    googleId = verified.googleId;
+  }
+
+  if (!email || !email.includes("@")) {
+    throw new Error("A valid email address is required from Google account");
+  }
+
+  email = email.toLowerCase().trim();
+  const existingUser = await prisma.user.findUnique({
+    where: { email },
+    include: {
+      ownedBusinesses: {
+        where: { isDemo: false, status: { not: "deleted" } },
+        take: 1,
+      },
+      businessMembers: {
+        where: { business: { isDemo: false, status: { not: "deleted" } } },
+        include: { business: true },
+        take: 1,
+      },
+    },
+  });
+
+  if (existingUser) {
+    if (existingUser.isDisabled) {
+      throw new Error("This account has been disabled. Contact your administrator.");
+    }
+    if (existingUser.platformRole === "super_admin") {
+      throw new Error("Super Admin accounts must sign in at the Super Admin portal.");
+    }
+
+    const businessId =
+      existingUser.ownedBusinesses[0]?.id ||
+      existingUser.businessMembers[0]?.businessId;
+
+    const token = await issueAuthToken(existingUser.id, "customer");
+    return {
+      user: {
+        id: existingUser.id,
+        email: existingUser.email,
+        name: existingUser.name,
+        role: existingUser.role,
+        platformRole: existingUser.platformRole,
+        businessId,
+      },
+      token,
+      portal: "customer",
+      isNewUser: false,
+    };
+  }
+
+  // Create new user & workspace
+  const crypto = await import("crypto");
+  const randomPassword = crypto.randomBytes(24).toString("hex");
+  const businessName = (input.businessName || (name ? `${name}'s Business` : "My Business")).trim();
+
+  const { resolveIndustryTemplate } = await import("./industry-template-resolve.service.js");
+  const resolved = await resolveIndustryTemplate({
+    templateSlug: input.templateSlug,
+  });
+  const templateSlug = resolved.templateSlug;
+
+  const owner = await resolveOrCreateCustomerOwner({
+    email,
+    password: randomPassword,
+    name: name || null,
+    businessName,
+    industryLabel: resolved.industryLabel,
+  });
+
+  const business = await createBusinessWithTemplate({
+    ownerUserId: owner.userId,
+    businessName,
+    templateSlug,
+    memberRole: "business_admin",
+    plan: "free",
+    planStatus: "active",
+    isTrial: false,
+    maxUsers: 2,
+    settings: {
+      signupMethod: "google",
+      googleId,
+      emailVerified: true,
+      onboardingCompleted: false,
+      tourCompleted: false,
+      businessCategory: templateSlug,
+    },
+  });
+
+  await recordAudit({
+    businessId: business.id,
+    actorUserId: owner.userId,
+    action: "register_google",
+    entityType: "user",
+    entityId: owner.userId,
+    metadata: {
+      email: owner.email,
+      templateSlug,
+      businessName,
+      plan: "free",
+      signupMethod: "google",
+    },
+  });
+
+  const token = await issueAuthToken(owner.userId, "customer");
+
+  return {
+    user: {
+      id: owner.userId,
+      email: owner.email,
+      name: owner.name,
+      role: owner.role,
+      platformRole: owner.platformRole,
+      businessId: business.id,
+    },
+    token,
+    portal: "customer",
+    isNewUser: true,
+  };
+}
+
+export function generateEmailVerificationToken(email: string): string {
+  return jwt.sign(
+    { email: email.toLowerCase().trim(), purpose: "email_verification" },
+    JWT_SECRET,
+    { expiresIn: "24h" }
+  );
+}
+
+export async function verifyEmailVerificationToken(token: string): Promise<{ email: string; success: boolean }> {
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET) as { email: string; purpose: string };
+    if (decoded.purpose !== "email_verification" || !decoded.email) {
+      throw new Error("Invalid verification token");
+    }
+    const email = decoded.email.toLowerCase().trim();
+    const user = await prisma.user.findUnique({
+      where: { email },
+      include: {
+        ownedBusinesses: { where: { isDemo: false }, take: 1 },
+      },
+    });
+    if (!user) {
+      throw new Error("User not found");
+    }
+    for (const b of user.ownedBusinesses) {
+      const current = (b.settings as Record<string, unknown>) || {};
+      await prisma.business.update({
+        where: { id: b.id },
+        data: {
+          settings: {
+            ...current,
+            emailVerified: true,
+            emailVerifiedAt: new Date().toISOString(),
+          },
+        },
+      });
+    }
+    return { email, success: true };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : "Email verification failed";
+    throw new Error(msg);
   }
 }

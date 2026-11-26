@@ -532,6 +532,19 @@ async function loadPipelines(businessId: string): Promise<PipelineRow[]> {
 }
 
 async function savePipelines(businessId: string, pipelines: PipelineRow[]): Promise<void> {
+  const biz = await prisma.business.findUnique({
+    where: { id: businessId },
+    select: { plan: true },
+  });
+  if (biz?.plan === "free" && pipelines.length > 1) {
+    const limitErr = new Error(
+      `Free plan limit reached (${pipelines.length}/1 pipelines). Upgrade to Starter or Professional to create multiple pipelines.`
+    );
+    (limitErr as unknown as Record<string, unknown>).code = "PIPELINE_LIMIT_REACHED";
+    (limitErr as unknown as Record<string, unknown>).statusCode = 403;
+    throw limitErr;
+  }
+
   await prisma.businessConfig.update({
     where: { businessId },
     data: {
@@ -658,6 +671,24 @@ export async function addLeadPipelineStatus(userId: string, body: unknown) {
   const lead = pipelines[leadIndex];
   const merged = mergeLeadStatusesWithCanonical(lead.statuses);
   const existingKeys = new Set(merged.map((s) => s.key));
+
+  if (businessId) {
+    const biz = await prisma.business.findUnique({
+      where: { id: businessId },
+      select: { plan: true },
+    });
+    if (biz?.plan === "free") {
+      const activeStages = merged.filter((s) => s.active !== false);
+      if (activeStages.length >= 3) {
+        const limitErr = new Error(
+          `Free plan limit reached (${activeStages.length}/3 pipeline stages). Upgrade to Starter or Professional to add more pipeline stages.`
+        );
+        (limitErr as unknown as Record<string, unknown>).code = "PIPELINE_STAGE_LIMIT_REACHED";
+        (limitErr as unknown as Record<string, unknown>).statusCode = 403;
+        throw limitErr;
+      }
+    }
+  }
 
   let key = input.key || slugifyStatusKey(input.label);
   key = normalizeStatusKey(key);

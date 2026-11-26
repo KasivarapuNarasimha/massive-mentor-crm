@@ -123,9 +123,9 @@ export async function startTrialForBusiness(opts: {
   return sub;
 }
 
-export async function getBillingOverview(userId: string) {
-  const access = await evaluateBillingAccess(userId);
-  const businessId = access.businessId || (await getUserBusinessId(userId));
+export async function getBillingOverview(userId: string, explicitBusinessId?: string) {
+  const access = await evaluateBillingAccess(userId, explicitBusinessId);
+  const businessId = explicitBusinessId || access.businessId || (await getUserBusinessId(userId));
   if (!businessId) throw new Error("Business context required");
 
   const [biz, plans, payments, subscriptions] = await Promise.all([
@@ -254,9 +254,9 @@ type ResolvedCheckout = {
 async function resolveCheckoutQuote(
   userId: string,
   planCode: string,
-  opts?: CheckoutQuoteInput
+  opts?: CheckoutQuoteInput & { businessId?: string }
 ): Promise<ResolvedCheckout> {
-  const businessId = await getUserBusinessId(userId);
+  const businessId = opts?.businessId || (await getUserBusinessId(userId));
   if (!businessId) throw new Error("Business context required");
 
   const plan = await getPlanByCode(planCode);
@@ -292,7 +292,7 @@ async function resolveCheckoutQuote(
     Boolean(latestPaid) ||
     Boolean(hasPaidPlatformInvoice) ||
     Boolean(hasExistingPaidSub) ||
-    (!biz.isTrial && biz.plan !== "trial");
+    (!biz.isTrial && biz.plan !== "trial" && biz.plan !== "free");
   const listQuote = quoteSaasCharge({
     planCode: plan.code,
     purpose,
@@ -409,7 +409,7 @@ function breakdownOf(resolved: ResolvedCheckout): CheckoutBreakdown {
 export async function previewCheckout(
   userId: string,
   planCode: string,
-  opts?: CheckoutQuoteInput
+  opts?: CheckoutQuoteInput & { businessId?: string }
 ): Promise<CheckoutBreakdown> {
   return breakdownOf(await resolveCheckoutQuote(userId, planCode, opts));
 }
@@ -449,8 +449,18 @@ export async function withBusinessCheckoutLock<T>(
 export async function createCheckoutOrder(
   userId: string,
   planCode: string,
-  opts?: CheckoutQuoteInput & { previousPaymentId?: string }
+  opts?: CheckoutQuoteInput & { previousPaymentId?: string; businessId?: string }
 ) {
+  const { resolveActorRole } = await import("./tenant-scope.service.js");
+  const role = await resolveActorRole(userId, opts?.businessId);
+  const ADMIN_ROLES = new Set(["owner", "admin", "business_admin", "ceo", "super_admin"]);
+  if (!ADMIN_ROLES.has(role)) {
+    throw Object.assign(
+      new Error("Only business administrators can initiate billing checkout"),
+      { status: 403, statusCode: 403 }
+    );
+  }
+
   if (!razorpayConfigured()) {
     throw new Error("Razorpay is not configured. Set RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET.");
   }
@@ -615,7 +625,13 @@ export async function createCheckoutOrder(
             where: { id: payment.id },
             data: { status: "failed", metadata: { error: orderJson } },
           });
-          throw new Error(orderJson.error?.description || "Failed to create Razorpay order");
+          const desc = orderJson.error?.description || "";
+          if (orderRes.status === 401 || desc.toLowerCase().includes("authentication failed")) {
+            throw new Error(
+              "Payment gateway authentication failed: Razorpay API credentials (KEY_ID / KEY_SECRET) are invalid or unauthorized. Please verify payment gateway configuration."
+            );
+          }
+          throw new Error(desc || "Failed to create Razorpay order");
         }
 
         await tx.billingPayment.update({
@@ -703,6 +719,7 @@ export async function acknowledgeCheckoutPayment(
     razorpay_payment_id: string;
     razorpay_signature: string;
     paymentId?: string;
+    businessId?: string;
   },
   deps?: {
     /** Test hook. Production looks up the captured paise from Razorpay. */
@@ -716,7 +733,7 @@ export async function acknowledgeCheckoutPayment(
   );
   if (!ok) throw new Error("Invalid payment signature");
 
-  const businessId = await getUserBusinessId(userId);
+  const businessId = input.businessId || (await getUserBusinessId(userId));
   if (!businessId) throw new Error("Business context required");
 
   const payment = await prisma.billingPayment.findFirst({
@@ -735,7 +752,7 @@ export async function acknowledgeCheckoutPayment(
       status: "paid" as const,
       activated: true,
       payment,
-      access: await evaluateBillingAccess(userId),
+      access: await evaluateBillingAccess(userId, businessId),
       message: "Subscription already active",
     };
   }
@@ -786,7 +803,7 @@ export async function acknowledgeCheckoutPayment(
       status: "paid" as const,
       activated: true,
       payment: await prisma.billingPayment.findUnique({ where: { id: payment.id } }),
-      access: await evaluateBillingAccess(userId),
+      access: await evaluateBillingAccess(userId, businessId),
       message: "Activated (dev mode — configure RAZORPAY_WEBHOOK_SECRET for production)",
     };
   }
@@ -795,14 +812,14 @@ export async function acknowledgeCheckoutPayment(
     status: "authorized" as const,
     activated: false,
     payment: await prisma.billingPayment.findUnique({ where: { id: payment.id } }),
-    access: await evaluateBillingAccess(userId),
+    access: await evaluateBillingAccess(userId, businessId),
     message: "Payment received. Activating via secure webhook…",
   };
 }
 
 /** Poll payment activation status after checkout */
-export async function getPaymentStatus(userId: string, paymentId: string) {
-  const businessId = await getUserBusinessId(userId);
+export async function getPaymentStatus(userId: string, paymentId: string, explicitBusinessId?: string) {
+  const businessId = explicitBusinessId || (await getUserBusinessId(userId));
   if (!businessId) throw new Error("Business context required");
   const payment = await prisma.billingPayment.findFirst({
     where: { id: paymentId, businessId },
@@ -818,13 +835,13 @@ export async function getPaymentStatus(userId: string, paymentId: string) {
     invoiceUrl: payment.invoiceUrl,
     amount: payment.amount,
     plan: payment.plan,
-    access: await evaluateBillingAccess(userId),
+    access: await evaluateBillingAccess(userId, businessId),
   };
 }
 
 /** Retry failed/cancelled payment — always creates a brand-new Razorpay order */
-export async function retryPayment(userId: string, previousPaymentId: string) {
-  const businessId = await getUserBusinessId(userId);
+export async function retryPayment(userId: string, previousPaymentId: string, explicitBusinessId?: string) {
+  const businessId = explicitBusinessId || (await getUserBusinessId(userId));
   const prev = await prisma.billingPayment.findFirst({
     where: { id: previousPaymentId, businessId: businessId || undefined },
     include: { plan: true },
@@ -836,6 +853,7 @@ export async function retryPayment(userId: string, previousPaymentId: string) {
     purpose: prev.purpose === "renewal" ? "renewal" : "retry",
     previousPaymentId: prev.id,
     userCount: previous?.userCount ?? undefined,
+    businessId: businessId || undefined,
   });
 }
 
@@ -927,6 +945,10 @@ export async function runDailyBillingJobs(): Promise<{
   scheduledPlansApplied: number;
   scheduledPlansSkipped: number;
   scheduledPlansFailed: number;
+  expiredIntegrationSubscriptions?: number;
+  pastDueIntegrationSubscriptions?: number;
+  retriedWebhooks?: number;
+  deadLetterWebhooks?: number;
 }> {
   const now = new Date();
   let lockedTrials = 0;
@@ -934,62 +956,40 @@ export async function runDailyBillingJobs(): Promise<{
   let reminders = 0;
   let renewalReminders = 0;
 
-  const expiredTrials = await prisma.business.findMany({
+  // Legacy trial expiration sweep:
+  // In the self-service SaaS model, Free Plan accounts never expire and are never locked.
+  // We automatically transition any legacy trial businesses to the permanent Free Plan.
+  const legacyTrialsToHeal = await prisma.business.findMany({
     where: {
       isDemo: false,
       portalKind: "customer",
-      isTrial: true,
-      isLocked: false,
-      trialEndsAt: { lte: now },
+      plan: { in: ["trial", "free"] },
       status: { not: "deleted" },
+      OR: [
+        { isTrial: true },
+        { isLocked: true },
+        { planStatus: { in: ["trial", "expired"] } },
+      ],
     },
     take: 500,
   });
 
-  for (const b of expiredTrials) {
-    await prisma.business.update({
-      where: { id: b.id },
-      data: {
-        isLocked: true,
-        planStatus: "expired",
-        licenseStatus: "expired",
-      },
-    });
-    await prisma.subscriptionEvent.create({
-      data: {
-        businessId: b.id,
-        action: "trial_expired",
-        fromPlan: "trial",
-        metadata: { at: now.toISOString() },
-      },
-    });
-    await recordAudit({
-      businessId: b.id,
-      action: "saas_customer_locked",
-      entityType: "business",
-      entityId: b.id,
-      metadata: { reason: "trial_expired" },
-    });
-    const owner = await prisma.user.findUnique({ where: { id: b.ownerUserId } });
-    if (owner?.email) {
-      const mail = buildTrialExpiredEmail({
-        name: owner.name,
-        companyName: b.name,
+  for (const b of legacyTrialsToHeal) {
+    if (b.status !== "suspended") {
+      await prisma.business.update({
+        where: { id: b.id },
+        data: {
+          plan: "free",
+          planStatus: "active",
+          licenseStatus: "active",
+          isTrial: false,
+          isLocked: false,
+          trialDays: 0,
+          trialStartDate: null,
+          trialEndsAt: null,
+        },
       });
-      void sendEmail({
-        to: owner.email,
-        subject: mail.subject,
-        text: mail.text,
-        html: mail.html,
-      }).catch(() => undefined);
     }
-    await notifySuperAdmins({
-      title: "Trial expired",
-      message: `${b.name} trial ended — CRM locked`,
-      entityType: "business",
-      entityId: b.id,
-    });
-    lockedTrials++;
   }
 
   // Paid subscriptions past end + grace
@@ -1113,6 +1113,10 @@ export async function runDailyBillingJobs(): Promise<{
   }
 
   const scheduled = await applyDueScheduledPlanChanges(now);
+  const { sweepExpiredIntegrationSubscriptions } = await import("./integration-subscription.service.js");
+  const integrationSweep = await sweepExpiredIntegrationSubscriptions(now);
+  const { sweepPendingWebhookRetries } = await import("./billing-webhook.service.js");
+  const webhookSweep = await sweepPendingWebhookRetries(now);
 
   return {
     lockedTrials,
@@ -1122,5 +1126,9 @@ export async function runDailyBillingJobs(): Promise<{
     scheduledPlansApplied: scheduled.applied,
     scheduledPlansSkipped: scheduled.skipped,
     scheduledPlansFailed: scheduled.failed,
+    expiredIntegrationSubscriptions: integrationSweep.expiredCount,
+    pastDueIntegrationSubscriptions: integrationSweep.pastDueCount,
+    retriedWebhooks: webhookSweep.retriedCount,
+    deadLetterWebhooks: webhookSweep.deadLetterCount,
   };
 }

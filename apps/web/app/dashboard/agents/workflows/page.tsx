@@ -74,8 +74,8 @@ export default function MultiAgentWorkflowStudioPage() {
         setNodes(defaultWf.nodes || []);
         setEdges(defaultWf.edges || []);
       }
-    } catch (err: any) {
-      toast.error(err.message || "Failed to load agent workflows");
+    } catch (err: unknown) {
+      toast.error((err instanceof Error ? err.message : undefined) || "Failed to load agent workflows");
     } finally {
       setLoading(false);
     }
@@ -101,8 +101,8 @@ export default function MultiAgentWorkflowStudioPage() {
           setValidationResult(res.data.result);
           return res.data.result;
         }
-      } catch (err: any) {
-        toast.error("Validation error: " + (err.message || "Unknown error"));
+      } catch (err: unknown) {
+        toast.error("Validation error: " + ((err instanceof Error ? err.message : undefined) || "Unknown error"));
       } finally {
         setValidating(false);
       }
@@ -229,8 +229,8 @@ export default function MultiAgentWorkflowStudioPage() {
           return [...prev, res.data!.workflow];
         });
       }
-    } catch (err: any) {
-      toast.error(err.message || "Failed to save workflow");
+    } catch (err: unknown) {
+      toast.error((err instanceof Error ? err.message : undefined) || "Failed to save workflow");
     } finally {
       setSaving(false);
     }
@@ -268,8 +268,8 @@ export default function MultiAgentWorkflowStudioPage() {
         });
         toast.success(`Workflow dispatched! Root Run: ${rootRun.id.slice(0, 8)}...`);
       }
-    } catch (err: any) {
-      toast.error(err.message || "Failed to launch orchestrated workflow");
+    } catch (err: unknown) {
+      toast.error((err instanceof Error ? err.message : undefined) || "Failed to launch orchestrated workflow");
     } finally {
       setLaunching(false);
     }

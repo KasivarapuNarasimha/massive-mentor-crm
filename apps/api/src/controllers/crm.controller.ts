@@ -1,4 +1,21 @@
 import { Response } from "express";
+import { messageToHttpStatus, errorMessage } from "../utils/http-status.js";
+
+function sendDealError(res: Response, error: unknown, fallback: string) {
+  const explicitStatus =
+    error && typeof error === "object" && "status" in error
+      ? Number((error as { status: unknown }).status)
+      : NaN;
+  const message = errorMessage(error, fallback);
+  const status =
+    Number.isFinite(explicitStatus) && explicitStatus >= 400 && explicitStatus < 600
+      ? explicitStatus
+      : messageToHttpStatus(message, { defaultStatus: 500 });
+  return res.status(status).json({
+    success: false,
+    error: status === 500 ? fallback : message,
+  });
+}
 import {
   getContacts,
   getContactById,
@@ -34,6 +51,8 @@ import {
 } from "../services/crm.service.js";
 import { AuthenticatedRequest } from "../middleware/auth.js";
 import { sanitizeAiUserError } from "../utils/ai-error.js";
+import { prisma } from "../lib/prisma.js";
+import { getUserBusinessId } from "../services/field-engine.service.js";
 
 // Safe query param extractor (handles string | string[] | ParsedQs)
 function getQueryParam(req: AuthenticatedRequest, key: string): string | undefined {
@@ -145,12 +164,19 @@ export async function createContactHandler(req: AuthenticatedRequest, res: Respo
     res.status(201).json({ success: true, data: { contact } });
   } catch (error: unknown) {
     console.error("Create contact error:", error);
+    const customStatus = (error as { statusCode?: number })?.statusCode;
+    const errorCode = (error as { code?: string })?.code;
     const { messageToHttpStatus, errorMessage } = await import("../utils/http-status.js");
     const message = errorMessage(error, "Failed to create contact");
-    const status = messageToHttpStatus(message, { defaultStatus: 500 });
+    const status =
+      customStatus ||
+      (errorCode === "LEAD_LIMIT_REACHED" || errorCode === "CONTACT_LIMIT_REACHED"
+        ? 403
+        : messageToHttpStatus(message, { defaultStatus: 500 }));
     res.status(status).json({
       success: false,
-      error: status === 500 ? "Failed to create contact" : message,
+      error: message,
+      code: errorCode,
     });
   }
 }
@@ -486,12 +512,7 @@ export async function dealHistoryHandler(req: AuthenticatedRequest, res: Respons
     res.json({ success: true, data });
   } catch (error: unknown) {
     console.error("Deal history error:", error);
-    const status =
-      error && typeof error === "object" && "status" in error
-        ? Number((error as { status: number }).status) || 500
-        : 500;
-    const message = error instanceof Error ? error.message : "Failed to load deal history";
-    res.status(status).json({ success: false, error: message });
+    return sendDealError(res, error, "Failed to load deal history");
   }
 }
 
@@ -735,13 +756,7 @@ export async function createDealHandler(req: AuthenticatedRequest, res: Response
     res.status(201).json({ success: true, data: { deal } });
   } catch (error: unknown) {
     console.error("Create deal error:", error);
-    const { messageToHttpStatus, errorMessage } = await import("../utils/http-status.js");
-    const message = errorMessage(error, "Failed to create deal");
-    const status = messageToHttpStatus(message, { defaultStatus: 500 });
-    res.status(status).json({
-      success: false,
-      error: status === 500 ? "Failed to create deal" : message,
-    });
+    return sendDealError(res, error, "Failed to create deal");
   }
 }
 
@@ -770,8 +785,7 @@ export async function updateDealHandler(req: AuthenticatedRequest, res: Response
     });
   } catch (error: unknown) {
     console.error("Update deal error:", error);
-    const message = error instanceof Error ? error.message : "Failed to update deal";
-    res.status(500).json({ success: false, error: message });
+    return sendDealError(res, error, "Failed to update deal");
   }
 }
 
@@ -786,9 +800,7 @@ export async function deleteDealHandler(req: AuthenticatedRequest, res: Response
     res.json({ success: true, data: { message: "Deal deleted" } });
   } catch (error: unknown) {
     console.error("Delete deal error:", error);
-    const message = error instanceof Error ? error.message : "Failed to delete deal";
-    const status = message.includes("not found") ? 404 : 500;
-    res.status(status).json({ success: false, error: message });
+    return sendDealError(res, error, "Failed to delete deal");
   }
 }
 
@@ -1094,8 +1106,11 @@ export async function listDocuments(req: AuthenticatedRequest, res: Response) {
     if (!req.user) {
       return res.status(401).json({ success: false, error: "Not authenticated" });
     }
+    if (!req.businessId) {
+      return res.status(400).json({ success: false, error: "Workspace context required" });
+    }
 
-    const result = await getDocuments(req.user.id, {
+    const result = await getDocuments(req.user.id, req.businessId, {
       entityType: getQueryParam(req, "entityType"),
       entityId: getQueryParam(req, "entityId"),
       search: getQueryParam(req, "search"),
@@ -1128,6 +1143,9 @@ export async function createDocumentHandler(req: AuthenticatedRequest, res: Resp
     if (!req.user) {
       return res.status(401).json({ success: false, error: "Not authenticated" });
     }
+    if (!req.businessId) {
+      return res.status(400).json({ success: false, error: "Workspace context required" });
+    }
 
     const parsed = documentSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -1137,11 +1155,13 @@ export async function createDocumentHandler(req: AuthenticatedRequest, res: Resp
       });
     }
 
-    const document = await createDocument(req.user.id, parsed.data);
+    const document = await createDocument(req.user.id, req.businessId, parsed.data);
     res.status(201).json({ success: true, data: { document } });
   } catch (error: unknown) {
     console.error("Create document error:", error);
-    res.status(500).json({ success: false, error: "Failed to create document" });
+    const message = error instanceof Error ? error.message : "Failed to create document";
+    const status = message.includes("not found") || message.includes("access denied") ? 404 : message.includes("Invalid entity") ? 400 : 500;
+    res.status(status).json({ success: false, error: message });
   }
 }
 
@@ -1149,6 +1169,9 @@ export async function updateDocumentHandler(req: AuthenticatedRequest, res: Resp
   try {
     if (!req.user) {
       return res.status(401).json({ success: false, error: "Not authenticated" });
+    }
+    if (!req.businessId) {
+      return res.status(400).json({ success: false, error: "Workspace context required" });
     }
 
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
@@ -1160,12 +1183,13 @@ export async function updateDocumentHandler(req: AuthenticatedRequest, res: Resp
       });
     }
 
-    const document = await updateDocument(req.user.id, id, parsed.data);
+    const document = await updateDocument(req.user.id, req.businessId, id, parsed.data);
     res.json({ success: true, data: { document } });
   } catch (error: unknown) {
     console.error("Update document error:", error);
     const message = error instanceof Error ? error.message : "Failed to update document";
-    res.status(500).json({ success: false, error: message });
+    const status = message.includes("not found") || message.includes("access denied") ? 404 : message.includes("Invalid entity") ? 400 : 500;
+    res.status(status).json({ success: false, error: message });
   }
 }
 
@@ -1174,14 +1198,17 @@ export async function deleteDocumentHandler(req: AuthenticatedRequest, res: Resp
     if (!req.user) {
       return res.status(401).json({ success: false, error: "Not authenticated" });
     }
+    if (!req.businessId) {
+      return res.status(400).json({ success: false, error: "Workspace context required" });
+    }
 
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-    await deleteDocument(req.user.id, id);
+    await deleteDocument(req.user.id, req.businessId, id);
     res.json({ success: true, data: { message: "Document deleted" } });
   } catch (error: unknown) {
     console.error("Delete document error:", error);
     const message = error instanceof Error ? error.message : "Failed to delete document";
-    const status = message.includes("not found") ? 404 : 500;
+    const status = message.includes("not found") || message.includes("access denied") ? 404 : 500;
     res.status(status).json({ success: false, error: message });
   }
 }
@@ -1399,6 +1426,28 @@ export async function aiWhatsappHistory(req: AuthenticatedRequest, res: Response
 export async function aiFollowupEngineList(req: AuthenticatedRequest, res: Response) {
   try {
     if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
+
+    // Server-side Free Plan Guard: zero AI recommendation data exposed to Free accounts
+    const bizId = await getUserBusinessId(req.user.id);
+    if (bizId) {
+      const biz = await prisma.business.findUnique({
+        where: { id: bizId },
+        select: { plan: true },
+      });
+      if (biz?.plan === "free") {
+        return res.json({
+          success: true,
+          data: {
+            items: [],
+            count: 0,
+            locked: true,
+            plan: "free",
+            upgradeMessage: "AI follow-up recommendations require a paid plan.",
+          },
+        });
+      }
+    }
+
     const force = String(req.query.force || "") === "1" || String(req.query.force || "") === "true";
     const limit = req.query.limit ? parseInt(String(req.query.limit), 10) : 40;
     const contactId = req.query.contactId ? String(req.query.contactId) : undefined;
@@ -1419,6 +1468,21 @@ export async function aiFollowupEngineList(req: AuthenticatedRequest, res: Respo
 export async function aiFollowupEngineSummary(req: AuthenticatedRequest, res: Response) {
   try {
     if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
+
+    const bizId = await getUserBusinessId(req.user.id);
+    if (bizId) {
+      const biz = await prisma.business.findUnique({
+        where: { id: bizId },
+        select: { plan: true },
+      });
+      if (biz?.plan === "free") {
+        return res.json({
+          success: true,
+          data: { counts: {}, buckets: {}, locked: true, plan: "free" },
+        });
+      }
+    }
+
     const { getTodayAiActionsSummary } = await import("../services/followup-engine.service.js");
     const data = await getTodayAiActionsSummary(req.user.id);
     res.json({ success: true, data });
@@ -1431,6 +1495,23 @@ export async function aiFollowupEngineSummary(req: AuthenticatedRequest, res: Re
 export async function aiFollowupEngineContact(req: AuthenticatedRequest, res: Response) {
   try {
     if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
+
+    const bizId = await getUserBusinessId(req.user.id);
+    if (bizId) {
+      const biz = await prisma.business.findUnique({
+        where: { id: bizId },
+        select: { plan: true },
+      });
+      if (biz?.plan === "free") {
+        return res.json({
+          success: true,
+          data: null,
+          locked: true,
+          plan: "free",
+        });
+      }
+    }
+
     const contactId = String(req.params.id || "");
     if (!contactId) return res.status(400).json({ success: false, error: "contact id required" });
     const force = String(req.query.force || "") === "1";
@@ -1448,6 +1529,22 @@ export async function aiFollowupEngineContact(req: AuthenticatedRequest, res: Re
 export async function aiFollowupEngineRefresh(req: AuthenticatedRequest, res: Response) {
   try {
     if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
+
+    const bizId = await getUserBusinessId(req.user.id);
+    if (bizId) {
+      const biz = await prisma.business.findUnique({
+        where: { id: bizId },
+        select: { plan: true },
+      });
+      if (biz?.plan === "free") {
+        return res.status(403).json({
+          success: false,
+          code: "AI_PLAN_REQUIRED",
+          error: "AI follow-up engine requires a paid plan.",
+        });
+      }
+    }
+
     const { refreshFollowupEngine } = await import("../services/followup-engine.service.js");
     const result = await refreshFollowupEngine(req.user.id, { force: true });
     res.json({ success: true, data: result });
@@ -1460,6 +1557,22 @@ export async function aiFollowupEngineRefresh(req: AuthenticatedRequest, res: Re
 export async function aiFollowupEngineAct(req: AuthenticatedRequest, res: Response) {
   try {
     if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
+
+    const bizId = await getUserBusinessId(req.user.id);
+    if (bizId) {
+      const biz = await prisma.business.findUnique({
+        where: { id: bizId },
+        select: { plan: true },
+      });
+      if (biz?.plan === "free") {
+        return res.status(403).json({
+          success: false,
+          code: "AI_PLAN_REQUIRED",
+          error: "AI follow-up actions require a paid plan. Upgrade to unlock.",
+        });
+      }
+    }
+
     const id = String(req.params.id || "");
     const { actionTaken, notes } = req.body as { actionTaken?: string; notes?: string };
     if (!id || !actionTaken) {
@@ -1487,5 +1600,68 @@ export async function aiFollowupEngineMap(req: AuthenticatedRequest, res: Respon
   } catch (error: unknown) {
     console.error("[aiFollowupEngineMap]", error);
     res.status(500).json({ success: false, error: "Failed to map recommendations" });
+  }
+}
+
+
+/** GET /api/crm/contacts/:id/whatsapp-consent */
+export async function getContactWhatsAppConsentHandler(req: AuthenticatedRequest, res: Response) {
+  try {
+    if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
+    const contactId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const { getContactWhatsAppConsent } = await import("../services/whatsapp-consent.service.js");
+    const data = await getContactWhatsAppConsent(req.user.id, contactId);
+    res.json({ success: true, data });
+  } catch (error: unknown) {
+    const status = error && typeof error === "object" && "status" in error
+      ? Number((error as { status: number }).status) || 500
+      : 500;
+    const message = error instanceof Error ? error.message : "Failed to load WhatsApp consent";
+    res.status(status).json({ success: false, error: message });
+  }
+}
+
+/** POST /api/crm/contacts/:id/whatsapp-consent */
+export async function recordContactWhatsAppConsentHandler(req: AuthenticatedRequest, res: Response) {
+  try {
+    if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
+    const contactId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const { optIn, marketingConsent, source, evidence, timestamp } = req.body || {};
+    const { recordContactWhatsAppConsent } = await import("../services/whatsapp-consent.service.js");
+    const data = await recordContactWhatsAppConsent(req.user.id, contactId, {
+      optIn: Boolean(optIn),
+      marketingConsent: Boolean(marketingConsent),
+      source: String(source || ""),
+      evidence: String(evidence || ""),
+      timestamp: timestamp ? String(timestamp) : undefined,
+    });
+    res.json({ success: true, data });
+  } catch (error: unknown) {
+    const status = error && typeof error === "object" && "status" in error
+      ? Number((error as { status: number }).status) || 500
+      : 500;
+    const message = error instanceof Error ? error.message : "Failed to record WhatsApp consent";
+    res.status(status).json({ success: false, error: message });
+  }
+}
+
+/** POST /api/crm/contacts/:id/whatsapp-consent/opt-out */
+export async function recordContactWhatsAppOptOutHandler(req: AuthenticatedRequest, res: Response) {
+  try {
+    if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
+    const contactId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const { reason, timestamp } = req.body || {};
+    const { recordContactWhatsAppOptOut } = await import("../services/whatsapp-consent.service.js");
+    const data = await recordContactWhatsAppOptOut(req.user.id, contactId, {
+      reason: String(reason || ""),
+      timestamp: timestamp ? String(timestamp) : undefined,
+    });
+    res.json({ success: true, data });
+  } catch (error: unknown) {
+    const status = error && typeof error === "object" && "status" in error
+      ? Number((error as { status: number }).status) || 500
+      : 500;
+    const message = error instanceof Error ? error.message : "Failed to record WhatsApp opt-out";
+    res.status(status).json({ success: false, error: message });
   }
 }

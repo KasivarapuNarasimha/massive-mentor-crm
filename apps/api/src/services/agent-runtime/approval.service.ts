@@ -50,8 +50,31 @@ export function generateApprovalHMAC(params: {
  * Creates a persistent AgentApproval challenge gate for a high-risk step.
  */
 export async function createAgentApproval(params: CreateApprovalParams) {
-  const expiresAt = new Date(Date.now() + APPROVAL_TTL_HOURS * 60 * 60 * 1000);
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + APPROVAL_TTL_HOURS * 60 * 60 * 1000);
   const payloadHash = computePayloadHash(params.payload);
+
+  // 1. Idempotency check: reuse existing unexpired PENDING approval for this exact run/step/action
+  // so one action step creates at most one approval request.
+  const existing = await prisma.agentApproval.findFirst({
+    where: {
+      runId: params.runId,
+      businessId: params.businessId,
+      stepNumber: params.stepNumber,
+      actionName: params.actionName,
+      status: "PENDING",
+      expiresAt: { gt: now },
+    },
+    orderBy: { createdAt: "desc" },
+  });
+
+  if (existing) {
+    await prisma.agentRun.update({
+      where: { id: params.runId },
+      data: { status: "WAITING_FOR_APPROVAL" },
+    });
+    return existing;
+  }
 
   const challengeNonce = generateApprovalHMAC({
     runId: params.runId,

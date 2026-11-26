@@ -285,9 +285,15 @@ export async function sendWhatsAppCloudMessage(opts: {
 
   if (!res.ok) {
     let errMsg = json.error?.message || `WhatsApp API error ${res.status}`;
-    if (/cannot parse access token|invalid oauth/i.test(errMsg)) {
+    if (/application has been deleted/i.test(errMsg)) {
+      errMsg = "Meta WhatsApp Cloud API Error: The Meta Application associated with your token has been deleted or deactivated in Meta Business Suite. Please create a permanent System User Token under an active Meta App and update CRM Settings -> Integrations -> WhatsApp.";
+    } else if (/cannot parse access token|invalid oauth/i.test(errMsg)) {
       errMsg +=
         " — Re-save a permanent System User token from Meta (raw EAA… only, no “Bearer ” prefix).";
+    } else if (json.error?.code === 131047 || /customer service window/i.test(errMsg)) {
+      errMsg = "24-Hour Customer Service Window expired. Meta policy requires an approved template message to initiate contact.";
+    } else if (json.error?.code === 132001 || /template.*does not exist/i.test(errMsg)) {
+      errMsg = `Meta Template Error: The template "${opts.templateName}" does not exist or is not approved in your Meta WhatsApp Business Account (WABA).`;
     }
     const failed = await prisma.whatsAppMessage.create({
       data: {

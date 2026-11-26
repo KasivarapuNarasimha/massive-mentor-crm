@@ -12,14 +12,36 @@ import { exportCsv, exportExcelHtml, exportPdfPrint } from "@/lib/admin-export";
 type Biz = {
   id: string;
   name: string;
+  ownerName: string;
+  ownerEmail: string;
+  ownerPhone?: string | null;
+  businessType: string;
+  signupMethod: string;
   status: string;
   plan: string;
   planStatus: string;
   licenseStatus: string;
-  ownerEmail: string;
   memberCount: number;
   contactCount: number;
+  lastActive: string;
   createdAt: string;
+  onboardingCompleted: boolean;
+  tourCompleted: boolean;
+};
+
+type PlatformAnalyticsData = {
+  businesses?: number;
+  active?: number;
+  suspended?: number;
+  trials?: number;
+  freeUsers?: number;
+  paidUsers?: number;
+  totalUsers?: number;
+  signupsToday?: number;
+  signupsThisWeek?: number;
+  conversionRate?: number;
+  byBusinessType?: Record<string, number>;
+  byPlan?: Record<string, number>;
 };
 
 type BulkAction =
@@ -67,25 +89,38 @@ export default function AdminBusinessesPage() {
   const [emailBody, setEmailBody] = useState("");
   const [notifMsg, setNotifMsg] = useState("");
   const [busy, setBusy] = useState(false);
+  const [analytics, setAnalytics] = useState<PlatformAnalyticsData | null>(null);
 
   const token = () => localStorage.getItem(PORTAL_TOKENS.admin) || "";
 
   const load = useCallback(async () => {
     setLoading(true);
-    const res = await api.platformListBusinesses(token(), { pageSize: 500 });
+    const [res, aRes] = await Promise.all([
+      api.platformListBusinesses(token(), { pageSize: 500 }),
+      api.platformAnalytics(token()),
+    ]);
+    if (aRes.success && aRes.data) {
+      setAnalytics(aRes.data as PlatformAnalyticsData);
+    }
     if (res.success && res.data) {
       setRows(
         (res.data.businesses as Array<Record<string, unknown>>).map((b) => ({
           id: String(b.id),
           name: String(b.name || ""),
+          ownerName: String(b.ownerName || (b.owner as { name?: string })?.name || "—"),
+          ownerEmail: String(b.ownerEmail || (b.owner as { email?: string })?.email || b.billingEmail || "—"),
+          businessType: String(b.businessType || b.templateSlug || "generic"),
+          signupMethod: String(b.signupMethod || "email"),
           status: String(b.status || ""),
           plan: String(b.plan || ""),
           planStatus: String(b.planStatus || ""),
           licenseStatus: String(b.licenseStatus || ""),
-          ownerEmail: String((b.owner as { email?: string })?.email || b.billingEmail || "—"),
           memberCount: Number(b.memberCount || 0),
           contactCount: Number(b.contactCount || 0),
+          lastActive: b.lastActive ? new Date(String(b.lastActive)).toLocaleDateString() : "—",
           createdAt: b.createdAt ? new Date(String(b.createdAt)).toLocaleDateString() : "—",
+          onboardingCompleted: Boolean(b.onboardingCompleted),
+          tourCompleted: Boolean(b.tourCompleted),
         }))
       );
     } else toast.error(res.error || "Failed to load");
@@ -287,28 +322,91 @@ export default function AdminBusinessesPage() {
   const columns: AdminColumn<Biz>[] = [
     {
       key: "name",
-      label: "Business",
+      label: "Business Name",
       render: (r) => (
-        <Link href={`/admin/businesses/${r.id}`} className="font-medium text-foreground hover:text-violet-300">
+        <Link href={`/admin/businesses/${r.id}`} className="font-semibold text-foreground hover:text-violet-300">
           {r.name}
         </Link>
       ),
     },
-    { key: "ownerEmail", label: "Owner" },
+    {
+      key: "ownerName",
+      label: "Customer",
+      render: (r) => (
+        <div>
+          <div className="font-medium text-foreground">{r.ownerName || "—"}</div>
+          <div className="text-[11px] text-muted-foreground">{r.ownerEmail}</div>
+          {r.ownerPhone && (
+            <div className="text-[11px] text-violet-400 font-mono mt-0.5">{r.ownerPhone}</div>
+          )}
+        </div>
+      ),
+    },
+    {
+      key: "businessType",
+      label: "Business Type",
+      render: (r) => (
+        <span className="capitalize px-2 py-0.5 rounded-md bg-muted text-xs font-medium">
+          {r.businessType.replace(/_/g, " ")}
+        </span>
+      ),
+    },
+    {
+      key: "signupMethod",
+      label: "Signup Method",
+      render: (r) => (
+        <span
+          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+            r.signupMethod === "google"
+              ? "bg-blue-500/15 text-blue-300 border border-blue-500/30"
+              : "bg-violet-500/15 text-violet-300 border border-violet-500/30"
+          }`}
+        >
+          {r.signupMethod === "google" ? "G Google" : "✉ Email"}
+        </span>
+      ),
+    },
     {
       key: "plan",
       label: "Plan",
-      render: (r) => <span className="capitalize">{r.plan}</span>,
+      render: (r) => (
+        <span
+          className={`capitalize px-2 py-0.5 rounded-full text-xs font-semibold ${
+            r.plan === "free"
+              ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+              : r.plan === "starter"
+              ? "bg-blue-500/15 text-blue-300 border border-blue-500/30"
+              : "bg-purple-500/15 text-purple-300 border border-purple-500/30"
+          }`}
+        >
+          {r.plan}
+        </span>
+      ),
     },
     {
       key: "status",
-      label: "Status",
+      label: "Account Status",
       render: (r) => <StatusBadge value={r.status} />,
     },
     {
-      key: "licenseStatus",
-      label: "License",
-      render: (r) => <StatusBadge value={r.licenseStatus} />,
+      key: "onboardingCompleted",
+      label: "Onboarding",
+      render: (r) => (
+        <span
+          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+            r.onboardingCompleted
+              ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/30"
+              : "bg-amber-500/15 text-amber-400 border border-amber-500/30"
+          }`}
+        >
+          {r.onboardingCompleted ? "✓ Completed" : "⏳ In Progress"}
+        </span>
+      ),
+    },
+    {
+      key: "planStatus",
+      label: "Subscription",
+      render: (r) => <StatusBadge value={r.planStatus} />,
     },
     {
       key: "memberCount",
@@ -317,10 +415,11 @@ export default function AdminBusinessesPage() {
     },
     {
       key: "contactCount",
-      label: "Contacts",
+      label: "Leads",
       exportValue: (r) => r.contactCount,
     },
-    { key: "createdAt", label: "Created" },
+    { key: "lastActive", label: "Last Active" },
+    { key: "createdAt", label: "Signup Date" },
     {
       key: "actions",
       label: "Actions",
@@ -355,6 +454,40 @@ export default function AdminBusinessesPage() {
           {showCreate ? "Close" : "Create business"}
         </button>
       </div>
+
+      {/* SaaS Customer Analytics Cards */}
+      {analytics && (
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+          <div className="p-4 rounded-xl border border-border bg-card">
+            <div className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">Total Users</div>
+            <div className="text-xl font-bold text-foreground mt-1">{analytics.totalUsers ?? 0}</div>
+          </div>
+          <div className="p-4 rounded-xl border border-border bg-card">
+            <div className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">Signups Today</div>
+            <div className="text-xl font-bold text-emerald-400 mt-1">+{analytics.signupsToday ?? 0}</div>
+          </div>
+          <div className="p-4 rounded-xl border border-border bg-card">
+            <div className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">This Week</div>
+            <div className="text-xl font-bold text-violet-400 mt-1">+{analytics.signupsThisWeek ?? 0}</div>
+          </div>
+          <div className="p-4 rounded-xl border border-border bg-card">
+            <div className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">Free Users</div>
+            <div className="text-xl font-bold text-foreground mt-1">{analytics.freeUsers ?? 0}</div>
+          </div>
+          <div className="p-4 rounded-xl border border-border bg-card">
+            <div className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">Paid Users</div>
+            <div className="text-xl font-bold text-purple-400 mt-1">{analytics.paidUsers ?? 0}</div>
+          </div>
+          <div className="p-4 rounded-xl border border-border bg-card">
+            <div className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">Active Tenants</div>
+            <div className="text-xl font-bold text-foreground mt-1">{analytics.active ?? 0}</div>
+          </div>
+          <div className="p-4 rounded-xl border border-border bg-card">
+            <div className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">Conversion Rate</div>
+            <div className="text-xl font-bold text-emerald-400 mt-1">{analytics.conversionRate ?? 0}%</div>
+          </div>
+        </div>
+      )}
 
       {showCreate && (
         <form

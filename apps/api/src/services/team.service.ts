@@ -3,7 +3,18 @@ import { prisma } from "../lib/prisma.js";
 export const ROLES = ["admin", "manager", "sales_executive"] as const;
 export type Role = (typeof ROLES)[number];
 
-export async function getUserRole(userId: string) {
+export async function getUserRole(userId: string, businessId?: string) {
+  if (businessId) {
+    const mem = await prisma.businessMember.findFirst({
+      where: { userId, businessId },
+      select: { role: true },
+    });
+    if (mem?.role) return mem.role;
+  }
+  const { resolveActorRole } = await import("./tenant-scope.service.js");
+  const resolved = await resolveActorRole(userId).catch(() => null);
+  if (resolved) return resolved;
+
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: { role: true },
@@ -39,9 +50,41 @@ export async function updateUserRole(actorId: string, targetUserId: string, role
     throw new Error("Permission denied: target user is outside your team/business");
   }
 
-  return prisma.user.update({
+  // 1. Update workspace-specific BusinessMember role
+  if (sameBiz) {
+    await prisma.businessMember.update({
+      where: { id: sameBiz.id },
+      data: { role },
+    });
+  }
+
+  // 2. Update team-specific TeamMember role if they share a team
+  if (shared) {
+    await prisma.teamMember.update({
+      where: { id: shared.id },
+      data: { role },
+    });
+  }
+
+  // 3. Only update global User.role if user does not belong to any other workspace,
+  // preventing unintended global privilege escalation or demotion across other tenants.
+  const otherBizCount = await prisma.businessMember.count({
+    where: {
+      userId: targetUserId,
+      ...(sameBiz ? { NOT: { businessId: sameBiz.businessId } } : {}),
+    },
+  });
+
+  if (otherBizCount === 0) {
+    return prisma.user.update({
+      where: { id: targetUserId },
+      data: { role },
+    });
+  }
+
+  return prisma.user.findUniqueOrThrow({
     where: { id: targetUserId },
-    data: { role },
+    select: { id: true, email: true, name: true, role: true },
   });
 }
 

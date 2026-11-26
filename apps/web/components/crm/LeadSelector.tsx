@@ -45,9 +45,10 @@ export function LeadSelector({
         setIsLoading(true);
         void api
           .getCrmContacts("pageSize=10&type=lead&sortBy=updatedAt&sortDir=desc", token)
-          .then((res: any) => {
-            if (res.success && res.data?.contacts) {
-              setResults(res.data.contacts);
+          .then((res) => {
+            const contacts = (res.data as { contacts?: CrmLeadSummary[] } | undefined)?.contacts;
+            if (res.success && contacts) {
+              setResults(contacts);
             }
           })
           .catch(() => {})
@@ -63,9 +64,10 @@ export function LeadSelector({
       const q = encodeURIComponent(searchTerm.trim());
       void api
         .getCrmContacts(`pageSize=15&type=lead&search=${q}`, token)
-        .then((res: any) => {
-          if (res.success && res.data?.contacts) {
-            setResults(res.data.contacts);
+        .then((res) => {
+          const contacts = (res.data as { contacts?: CrmLeadSummary[] } | undefined)?.contacts;
+          if (res.success && contacts) {
+            setResults(contacts);
           }
         })
         .catch(() => {})

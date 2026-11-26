@@ -93,6 +93,24 @@ export async function createBusinessUser(opts: {
 }) {
   const { businessId } = await assertCanManageUsers(opts.actorUserId);
 
+  // User seat limit enforcement (Free plan max 1 user, Starter max 5, Professional dynamic/unlimited)
+  const biz = await prisma.business.findUnique({
+    where: { id: businessId },
+    select: { plan: true, maxUsers: true },
+  });
+  const maxUsers = biz?.plan === "free" ? 1 : (biz?.maxUsers || (biz?.plan === "starter" ? 5 : 500));
+  const currentMembers = await prisma.businessMember.count({
+    where: { businessId },
+  });
+  if (currentMembers >= maxUsers) {
+    const limitErr = new Error(
+      `User limit reached (${currentMembers}/${maxUsers} users) for your ${biz?.plan || "current"} plan. Upgrade to invite more team members.`
+    );
+    (limitErr as unknown as Record<string, unknown>).code = "USER_LIMIT_REACHED";
+    (limitErr as unknown as Record<string, unknown>).statusCode = 403;
+    throw limitErr;
+  }
+
   const role = opts.role.trim();
   const allowed = await resolveAllowedRoles(businessId);
   if (!allowed.includes(role) && !ASSIGNABLE_ROLES.includes(role as AssignableRole)) {
@@ -285,10 +303,22 @@ export async function updateBusinessUser(opts: {
     data.passwordHash = await bcrypt.hash(opts.password, 12);
   }
 
+  // Check if target user belongs to multiple workspaces
+  const otherBizCount = opts.role
+    ? await prisma.businessMember.count({
+        where: { userId: opts.userId, NOT: { businessId } },
+      })
+    : 0;
+
+  const userUpdateData = { ...data };
+  if (otherBizCount > 0) {
+    delete userUpdateData.role; // Do not mutate global role if user belongs to other workspaces
+  }
+
   const user = await prisma.user.update({
     where: { id: opts.userId },
     data: {
-      ...data,
+      ...userUpdateData,
       ...(opts.password
         ? { tokenVersion: { increment: 1 }, passwordChangedAt: new Date() }
         : {}),

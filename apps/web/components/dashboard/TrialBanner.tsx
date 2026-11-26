@@ -20,6 +20,8 @@ export function TrialBanner() {
 
   if (isDemoMode) return null;
   if (loading || !accessKnown) return null;
+  // Free plan is permanent ₹0 SaaS tier — absolutely never show trial countdown or expired warning
+  if (String(plan || "").toLowerCase() === "free") return null;
   if (!isTrial || trialDaysRemaining == null) return null;
 
   // Product rule: free trial display capped at 3 days remaining

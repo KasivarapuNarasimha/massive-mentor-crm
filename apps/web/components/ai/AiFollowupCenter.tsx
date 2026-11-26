@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
 import { useDataVersion, emitDataChanged } from "@/lib/data-events";
+import { usePlan } from "@/lib/plan-context";
+import { LockedAIInsights } from "@/components/ai/LockedAIInsights";
 
 export type AiFollowupRec = {
   id: string;
@@ -233,6 +235,8 @@ function RecCardBody({ rec }: { rec: AiFollowupRec }) {
 export function AiFollowupCenter({ token, mode = "both", className = "", limit = 12 }: Props) {
   const router = useRouter();
   const dataVersion = useDataVersion();
+  const { plan } = usePlan();
+  const isFreePlan = String(plan || "").toLowerCase() === "free";
   const [items, setItems] = useState<AiFollowupRec[]>([]);
   const [summary, setSummary] = useState<{
     counts: Record<string, number>;
@@ -243,7 +247,10 @@ export function AiFollowupCenter({ token, mode = "both", className = "", limit =
   const [filter, setFilter] = useState<ActionFilter>("all");
 
   const load = useCallback(async () => {
-    if (!token) return;
+    if (!token || isFreePlan) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const jobs: Promise<void>[] = [];
@@ -336,6 +343,10 @@ export function AiFollowupCenter({ token, mode = "both", className = "", limit =
     await load();
     toast.message("AI Follow-up Engine refreshed from live CRM data");
   };
+
+  if (isFreePlan) {
+    return <LockedAIInsights mode="center" className={className} />;
+  }
 
   const showSummary = mode === "summary" || mode === "both";
   const showCenter = mode === "center" || mode === "both";

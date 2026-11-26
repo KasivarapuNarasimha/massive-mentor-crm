@@ -23,6 +23,8 @@ const ALLOW_PREFIXES = [
   "/ready",
   "/api/platform",
   "/api/demo",
+  "/api/developer",
+  "/v1",
   // Meta WhatsApp Cloud API webhook (public GET challenge + POST events)
   "/api/integrations/whatsapp/webhook",
   // Smartflo Cloud Telephony webhook (public events)

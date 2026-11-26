@@ -39,9 +39,9 @@ export function RunTreeModal({
         } else {
           setError(res.error || "Failed to load run delegation tree");
         }
-      } catch (err: any) {
+      } catch (err: unknown) {
         if (!cancelled) {
-          setError(err.message || "Failed to fetch run delegation tree");
+          setError((err instanceof Error ? err.message : undefined) || "Failed to fetch run delegation tree");
         }
       } finally {
         if (!cancelled) setLoading(false);

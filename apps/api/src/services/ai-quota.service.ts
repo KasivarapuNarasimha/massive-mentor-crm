@@ -50,12 +50,12 @@ export type AiQuotaLimits = {
 
 export async function getAiQuotaLimits(businessId: string | null): Promise<AiQuotaLimits> {
   if (!businessId) {
-    const tier = resolveAiPlanTier("starter");
+    const tier = resolveAiPlanTier("free");
     return {
       dailyRequests: tier.dailyRequests,
-      monthlyRequests: DEFAULT_MONTHLY_REQUESTS,
-      dailyTokens: DEFAULT_DAILY_TOKENS,
-      monthlyCostUsd: DEFAULT_MONTHLY_COST_USD,
+      monthlyRequests: 0,
+      dailyTokens: 0,
+      monthlyCostUsd: 0,
       planKey: tier.planKey,
       planLabel: tier.planLabel,
     };
@@ -68,27 +68,35 @@ export async function getAiQuotaLimits(businessId: string | null): Promise<AiQuo
   const ai = (settings.aiQuota || {}) as Record<string, number>;
   const tier = resolveAiPlanTier(biz?.plan);
 
-  // Enterprise / white-label may override via settings; others use fixed tier caps.
+  // Enterprise / white-label / custom settings may override via settings; others use fixed tier caps.
   const dailyRequests =
-    typeof ai.dailyRequests === "number" && ai.dailyRequests > 0
+    typeof ai.dailyRequests === "number" && ai.dailyRequests >= 0
       ? ai.dailyRequests
       : tier.dailyRequests;
 
   const monthlyMult =
-    tier.planKey === "enterprise" ? 5 : tier.planKey === "business" ? 3 : tier.planKey === "professional" ? 2 : 1;
+    tier.planKey === "enterprise"
+      ? 5
+      : tier.planKey === "business"
+        ? 3
+        : tier.planKey === "professional"
+          ? 2
+          : tier.planKey === "free"
+            ? 0
+            : 1;
 
   return {
     dailyRequests,
     monthlyRequests:
-      typeof ai.monthlyRequests === "number" && ai.monthlyRequests > 0
+      typeof ai.monthlyRequests === "number" && ai.monthlyRequests >= 0
         ? ai.monthlyRequests
         : Math.floor(DEFAULT_MONTHLY_REQUESTS * monthlyMult),
     dailyTokens:
-      typeof ai.dailyTokens === "number" && ai.dailyTokens > 0
+      typeof ai.dailyTokens === "number" && ai.dailyTokens >= 0
         ? ai.dailyTokens
         : Math.floor(DEFAULT_DAILY_TOKENS * monthlyMult),
     monthlyCostUsd:
-      typeof ai.monthlyCostUsd === "number" && ai.monthlyCostUsd > 0
+      typeof ai.monthlyCostUsd === "number" && ai.monthlyCostUsd >= 0
         ? ai.monthlyCostUsd
         : DEFAULT_MONTHLY_COST_USD * monthlyMult,
     planKey: tier.planKey,
@@ -141,7 +149,7 @@ export async function checkAiQuota(userId: string): Promise<{
 
   const usage = { dayRequests, monthRequests, dayTokens, monthCostUsd };
 
-  if (dayRequests >= limits.dailyRequests) {
+  if (limits.dailyRequests <= 0 || limits.planKey === "free" || dayRequests >= limits.dailyRequests) {
     return {
       allowed: false,
       reason: formatDailyAiQuotaExceededMessage({
@@ -207,6 +215,90 @@ export async function checkAiQuota(userId: string): Promise<{
     businessId,
     planLabel: limits.planLabel,
     dailyLimit: limits.dailyRequests,
+  };
+}
+
+export async function checkBusinessAiQuota(businessId: string): Promise<{
+  allowed: boolean;
+  reason?: string;
+  usage: {
+    dayRequests: number;
+    monthRequests: number;
+    dayTokens: number;
+    monthCostUsd: number;
+  };
+  limits: AiQuotaLimits;
+}> {
+  const limits = await getAiQuotaLimits(businessId);
+  const day = dayKey();
+  const month = monthKey();
+
+  const [dayAgg, monthAgg] = await Promise.all([
+    prisma.aiUsageEvent.aggregate({
+      where: {
+        businessId,
+        dayKey: day,
+      },
+      _sum: { tokens: true },
+      _count: true,
+    }),
+    prisma.aiUsageEvent.aggregate({
+      where: {
+        businessId,
+        monthKey: month,
+      },
+      _sum: { tokens: true, costUsd: true },
+      _count: true,
+    }),
+  ]);
+
+  const dayRequests = dayAgg._count;
+  const monthRequests = monthAgg._count;
+  const dayTokens = dayAgg._sum.tokens || 0;
+  const monthCostUsd = Number(monthAgg._sum.costUsd || 0);
+
+  const usage = { dayRequests, monthRequests, dayTokens, monthCostUsd };
+
+  if (limits.dailyRequests <= 0 || limits.planKey === "free" || dayRequests >= limits.dailyRequests) {
+    return {
+      allowed: false,
+      reason:
+        limits.planKey === "free" || limits.dailyRequests <= 0
+          ? "AI features are not included on the Free plan. Upgrade to the Professional plan to unlock the complete AI & Automation Suite."
+          : `Daily AI request limit (${limits.dailyRequests} requests/day) reached for this workspace.`,
+      usage,
+      limits,
+    };
+  }
+  if (monthRequests >= limits.monthlyRequests) {
+    return {
+      allowed: false,
+      reason: `Monthly AI action allowance reached for this workspace.`,
+      usage,
+      limits,
+    };
+  }
+  if (dayTokens >= limits.dailyTokens) {
+    return {
+      allowed: false,
+      reason: `Daily AI token limit (${limits.dailyTokens} tokens/day) reached for this workspace.`,
+      usage,
+      limits,
+    };
+  }
+  if (monthCostUsd >= limits.monthlyCostUsd) {
+    return {
+      allowed: false,
+      reason: `Monthly AI budget ceiling reached for this workspace.`,
+      usage,
+      limits,
+    };
+  }
+
+  return {
+    allowed: true,
+    usage,
+    limits,
   };
 }
 

@@ -1,12 +1,16 @@
 import { Request, Response } from "express";
 import {
+  registerUser,
+  registerSchema,
+  authWithGoogle,
+  generateEmailVerificationToken,
+  verifyEmailVerificationToken,
   loginUser,
   getUserById,
   loginSchema,
   updateUserThemePreference,
   normalizeThemePreference,
 } from "../services/auth.service.js";
-// registerUser intentionally not imported — public signup is permanently disabled
 import { AuthenticatedRequest } from "../middleware/auth.js";
 import { ensureDefaultBusiness } from "../services/business.service.js";
 import {
@@ -21,16 +25,226 @@ import {
 import { SessionLimitError } from "../services/session.service.js";
 
 /**
- * Public self-registration is disabled for production SaaS sales model.
- * Customer workspaces are provisioned only by Super Admin after deal close.
+ * Public self-registration (Free plan, 2 users, 500 leads).
+ * Automatically provisions customer workspace with selected business type.
  */
-export async function register(_req: Request, res: Response) {
-  return res.status(403).json({
-    success: false,
-    error:
-      "Public registration is disabled. Contact Massive Mentor sales to start your CRM trial.",
-    code: "REGISTRATION_DISABLED",
-  });
+export async function register(req: Request, res: Response) {
+  try {
+    const parsed = registerSchema.safeParse(req.body);
+
+    if (!parsed.success) {
+      return res.status(400).json({
+        success: false,
+        error: parsed.error.errors[0]?.message || "Invalid input",
+      });
+    }
+
+    const result = await registerUser(parsed.data);
+
+    // Generate email verification token (safely attempt sending email)
+    try {
+      const vToken = generateEmailVerificationToken(result.user.email);
+      const { sendEmail } = await import("../services/email.service.js");
+      const { getAppUrl } = await import("../services/email/brand.js");
+      const verifyUrl = `${getAppUrl()}/verify-email?token=${encodeURIComponent(vToken)}`;
+      await sendEmail({
+        to: result.user.email,
+        subject: "Verify your email – Massive Mentor CRM",
+        html: `<p>Welcome to Massive Mentor CRM!</p><p>Please verify your email by clicking below:</p><p><a href="${verifyUrl}">${verifyUrl}</a></p>`,
+        text: `Welcome to Massive Mentor CRM! Verify your email: ${verifyUrl}`,
+      });
+    } catch (emailErr) {
+      console.warn("[auth] could not send verification email (non-blocking):", emailErr);
+    }
+
+    return res.status(201).json({
+      success: true,
+      data: result,
+    });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : "Registration failed";
+    const status = msg.toLowerCase().includes("already exists") ? 409 : 400;
+    return res.status(status).json({
+      success: false,
+      error: msg,
+    });
+  }
+}
+
+import {
+  buildGoogleAuthorizeUrl,
+  consumeOAuthExchangeCode,
+  createOAuthExchangeCode,
+  exchangeGoogleCodeAndVerify,
+  getGoogleOAuthConfig,
+  resolveSafeFrontendOrigin,
+  verifyGoogleOAuthState,
+} from "../services/google-oauth.service.js";
+
+/** Start Google OAuth 2.0 Authorization Code flow */
+export async function googleOAuthStart(req: Request, res: Response) {
+  const frontendOrigin = resolveSafeFrontendOrigin(
+    typeof req.query.origin === "string" ? req.query.origin : req.get("origin")
+  );
+  try {
+    const { isConfigured, configuredRedirectUri } = getGoogleOAuthConfig();
+    if (!isConfigured) {
+      return res.redirect(
+        `${frontendOrigin}/login?oauth_error=${encodeURIComponent("Google OAuth is not configured on this server")}`
+      );
+    }
+    const host = req.get("host");
+    const runtimeCallback = host ? `${req.protocol}://${host}/api/auth/google/callback` : "";
+    let redirectUri = runtimeCallback;
+    if (configuredRedirectUri && host) {
+      try {
+        if (new URL(configuredRedirectUri).host === host) {
+          redirectUri = configuredRedirectUri;
+        }
+      } catch {
+        /* use runtimeCallback */
+      }
+    }
+    if (!redirectUri) {
+      redirectUri = configuredRedirectUri || "http://localhost:4005/api/auth/google/callback";
+    }
+    const authorizeUrl = buildGoogleAuthorizeUrl({
+      origin: frontendOrigin,
+      redirectUri,
+    });
+    return res.redirect(302, authorizeUrl);
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : "Failed to start Google sign-in";
+    return res.redirect(`${frontendOrigin}/login?oauth_error=${encodeURIComponent(msg)}`);
+  }
+}
+
+/** Handle Google OAuth 2.0 callback, verify identity, and redirect with short-lived single-use exchange code */
+export async function googleOAuthCallback(req: Request, res: Response) {
+  const oauthError = typeof req.query.error === "string" ? req.query.error : "";
+  const state = typeof req.query.state === "string" ? req.query.state : "";
+  const code = typeof req.query.code === "string" ? req.query.code : "";
+
+  let frontendOrigin = resolveSafeFrontendOrigin(null);
+  let redirectUri = "";
+  try {
+    if (!state) {
+      throw new Error("Missing OAuth state parameter");
+    }
+    const verifiedState = verifyGoogleOAuthState(state);
+    frontendOrigin = resolveSafeFrontendOrigin(verifiedState.origin);
+    redirectUri = verifiedState.redirectUri;
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : "Invalid OAuth state";
+    return res.redirect(`${frontendOrigin}/login?oauth_error=${encodeURIComponent(msg)}`);
+  }
+
+  if (oauthError) {
+    const desc =
+      typeof req.query.error_description === "string" && req.query.error_description
+        ? req.query.error_description
+        : oauthError === "access_denied"
+          ? "Google sign-in was cancelled"
+          : `Google sign-in failed (${oauthError})`;
+    return res.redirect(`${frontendOrigin}/login?oauth_error=${encodeURIComponent(desc)}`);
+  }
+
+  if (!code) {
+    return res.redirect(
+      `${frontendOrigin}/login?oauth_error=${encodeURIComponent("Missing Google authorization code")}`
+    );
+  }
+
+  try {
+    const verifiedIdentity = await exchangeGoogleCodeAndVerify({
+      code,
+      redirectUri,
+    });
+    const authResult = await authWithGoogle({ verifiedIdentity });
+    const exchangeCode = createOAuthExchangeCode(authResult);
+    return res.redirect(`${frontendOrigin}/auth/google/callback?code=${encodeURIComponent(exchangeCode)}`);
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : "Google authentication failed";
+    console.error("[oauth] googleOAuthCallback failed:", msg);
+    return res.redirect(`${frontendOrigin}/login?oauth_error=${encodeURIComponent(msg)}`);
+  }
+}
+
+/** Exchange short-lived single-use OAuth code for Massive Mentor JWT & user session */
+export async function googleOAuthExchange(req: Request, res: Response) {
+  try {
+    const code = typeof req.body?.code === "string" ? req.body.code.trim() : "";
+    if (!code) {
+      return res.status(400).json({ success: false, error: "Missing OAuth exchange code" });
+    }
+    const authResult = consumeOAuthExchangeCode(code);
+    return res.json({ success: true, data: authResult });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : "Invalid or expired OAuth exchange code";
+    return res.status(401).json({ success: false, error: msg });
+  }
+}
+
+/** Continue with Google — OAuth registration / login */
+export async function googleAuth(req: Request, res: Response) {
+  try {
+    const result = await authWithGoogle(req.body || {});
+    return res.json({
+      success: true,
+      data: result,
+    });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : "Google authentication failed";
+    return res.status(400).json({
+      success: false,
+      error: msg,
+    });
+  }
+}
+
+/** Verify email token */
+export async function verifyEmail(req: Request, res: Response) {
+  try {
+    const token = typeof req.query.token === "string" ? req.query.token : req.body?.token;
+    if (!token || typeof token !== "string") {
+      return res.status(400).json({ success: false, error: "Verification token is required" });
+    }
+    const result = await verifyEmailVerificationToken(token);
+    return res.json({
+      success: true,
+      data: { message: "Email verified successfully", email: result.email },
+    });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : "Email verification failed";
+    return res.status(400).json({ success: false, error: msg });
+  }
+}
+
+/** Resend verification email */
+export async function resendVerification(req: Request, res: Response) {
+  try {
+    const email = (req.body?.email || "").trim().toLowerCase();
+    if (!email || !email.includes("@")) {
+      return res.status(400).json({ success: false, error: "Valid email address is required" });
+    }
+    const vToken = generateEmailVerificationToken(email);
+    const { sendEmail } = await import("../services/email.service.js");
+    const { getAppUrl } = await import("../services/email/brand.js");
+    const verifyUrl = `${getAppUrl()}/verify-email?token=${encodeURIComponent(vToken)}`;
+    await sendEmail({
+      to: email,
+      subject: "Verify your email – Massive Mentor CRM",
+      html: `<p>Please verify your email by clicking below:</p><p><a href="${verifyUrl}">${verifyUrl}</a></p>`,
+      text: `Verify your email: ${verifyUrl}`,
+    });
+    return res.json({
+      success: true,
+      data: { message: "Verification email sent" },
+    });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : "Failed to send verification email";
+    return res.status(400).json({ success: false, error: msg });
+  }
 }
 
 export async function login(req: Request, res: Response) {

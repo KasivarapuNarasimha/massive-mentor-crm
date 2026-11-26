@@ -63,7 +63,6 @@ export const SALES_AGENT_MANIFEST: AgentManifest = {
     "log_customer_objection",
     "formulate_negotiation_strategy",
     "draft_quotation_revision",
-    "synthesize_multilingual_speech",
   ],
   maxSteps: 15,
   autoApproveCeilingInr: 500.0,
@@ -89,7 +88,6 @@ export const OPERATIONS_AGENT_MANIFEST: AgentManifest = {
     "create_onboarding_plan",
     "track_onboarding_progress",
     "update_onboarding_milestone",
-    "synthesize_multilingual_speech",
   ],
   maxSteps: 15,
   autoApproveCeilingInr: 500.0,
@@ -115,7 +113,6 @@ export const SUPPORT_AGENT_MANIFEST: AgentManifest = {
     "track_customer_health",
     "identify_pending_issues",
     "recommend_retention_actions",
-    "synthesize_multilingual_speech",
   ],
   maxSteps: 15,
   autoApproveCeilingInr: 500.0,
@@ -155,7 +152,6 @@ export const AI_CRO_AGENT_MANIFEST: AgentManifest = {
     "analyze_churn_and_retention",
     "detect_business_bottlenecks",
     "dispatch_revenue_intelligence_brief",
-    "synthesize_multilingual_speech",
   ],
   maxSteps: 15,
   autoApproveCeilingInr: 500.0,
@@ -179,7 +175,6 @@ export const DEMO_AGENT_MANIFEST: AgentManifest = {
     "create_task",
     "create_note",
     "priority_focus_today",
-    "synthesize_multilingual_speech",
   ],
   maxSteps: 10,
   autoApproveCeilingInr: 500.0,
@@ -203,7 +198,6 @@ export const NEGOTIATION_AGENT_MANIFEST: AgentManifest = {
     "create_note",
     "create_task",
     "priority_focus_today",
-    "synthesize_multilingual_speech",
   ],
   maxSteps: 10,
   autoApproveCeilingInr: 500.0,
@@ -227,7 +221,6 @@ export const CUSTOMER_ONBOARDING_AGENT_MANIFEST: AgentManifest = {
     "complete_task",
     "create_note",
     "priority_focus_today",
-    "synthesize_multilingual_speech",
   ],
   maxSteps: 12,
   autoApproveCeilingInr: 500.0,
@@ -252,7 +245,6 @@ export const CUSTOMER_SUCCESS_AGENT_MANIFEST: AgentManifest = {
     "update_task",
     "create_meeting",
     "priority_focus_today",
-    "synthesize_multilingual_speech",
   ],
   maxSteps: 12,
   autoApproveCeilingInr: 500.0,
@@ -279,7 +271,6 @@ export const REVENUE_INTELLIGENCE_AGENT_MANIFEST: AgentManifest = {
     "create_task",
     "create_note",
     "priority_focus_today",
-    "synthesize_multilingual_speech",
   ],
   maxSteps: 20,
   autoApproveCeilingInr: 500.0,
@@ -310,6 +301,7 @@ export class AgentToolRegistry {
   private constructor() {
     this.registerExistingCommandActions();
     this.registerSandboxTools();
+    this.registerMarketingTools();
     this.registerRevenueCroTools();
     this.registerRevenueEmailTools();
     this.registerQuotationTools();
@@ -431,6 +423,122 @@ export class AgentToolRegistry {
     };
 
     this.tools.set(mockAdsTool.name, mockAdsTool);
+  }
+
+  /**
+   * Registers tenant-scoped Marketing Strategist tools
+   */
+  private registerMarketingTools() {
+    const getRecentMarketingContentTool: AgentToolDef = {
+      name: "get_recent_marketing_content",
+      description: "Fetch recent marketing campaigns, ad copies, and reel ideas generated for this workspace",
+      category: "insights",
+      risk: "low",
+      isExternalAction: false,
+      isFinancialCommitment: false,
+      schema: z.object({
+        limit: z.number().int().min(1).max(20).default(3),
+      }),
+      execute: async (ctx: AgentExecutionContext, args: any): Promise<ExecuteResult> => {
+        const { prisma } = await import("../../lib/prisma.js");
+        const limit = Math.min(Math.max(Number(args?.limit) || 3, 1), 20);
+        const where = ctx.commandContext.businessId
+          ? { businessId: ctx.commandContext.businessId }
+          : { userId: ctx.commandContext.userId };
+
+        const items = await prisma.marketingContent.findMany({
+          where,
+          orderBy: { createdAt: "desc" },
+          take: limit,
+          select: {
+            id: true,
+            businessName: true,
+            industry: true,
+            targetAudience: true,
+            goal: true,
+            reelIdeas: true,
+            hashtags: true,
+            createdAt: true,
+          },
+        });
+
+        return {
+          message:
+            items.length > 0
+              ? `Found ${items.length} recent marketing content item(s) in workspace.`
+              : "No prior marketing content found in workspace; ready to create a fresh campaign plan.",
+          data: {
+            count: items.length,
+            items: items.map((item) => ({
+              id: item.id,
+              goal: item.goal,
+              targetAudience: item.targetAudience,
+              industry: item.industry,
+              reelIdeasCount: item.reelIdeas?.length ?? 0,
+              hashtagsCount: item.hashtags?.length ?? 0,
+              createdAt: item.createdAt,
+            })),
+          },
+          fields: [
+            { label: "Recent Campaigns Found", value: String(items.length) },
+          ],
+        };
+      },
+    };
+
+    const generateMarketingBriefTool: AgentToolDef = {
+      name: "generate_marketing_brief",
+      description: "Prepare a structured marketing campaign brief tailored to the workspace business profile",
+      category: "insights",
+      risk: "low",
+      isExternalAction: false,
+      isFinancialCommitment: false,
+      schema: z.object({
+        objective: z.string().min(1).default("Generate qualified leads"),
+        channel: z.enum(["instagram", "facebook", "google", "whatsapp", "multi-channel"]).default("multi-channel"),
+        targetAudience: z.string().optional(),
+      }),
+      execute: async (ctx: AgentExecutionContext, args: any): Promise<ExecuteResult> => {
+        const { prisma } = await import("../../lib/prisma.js");
+        const business = ctx.commandContext.businessId
+          ? await prisma.business.findUnique({
+              where: { id: ctx.commandContext.businessId },
+              select: { name: true },
+            })
+          : null;
+
+        const businessName = business?.name || "Your Business";
+        const audience = args?.targetAudience || "High-intent local and B2B buyers";
+        const objective = args?.objective || "Generate qualified leads";
+        const channel = args?.channel || "multi-channel";
+
+        return {
+          message: `Prepared ${channel} marketing brief for ${businessName}.`,
+          data: {
+            title: `${businessName} — ${channel} Campaign Brief`,
+            objective,
+            channel,
+            targetAudience: audience,
+            keyMessages: [
+              `Highlight measurable ROI and fast onboarding for ${audience}.`,
+              "Include a clear WhatsApp or Demo CTA for immediate follow-up.",
+            ],
+            nextSteps: [
+              "Review the creative messaging and target audience.",
+              "Approve any ad budget simulation before live publishing.",
+            ],
+          },
+          fields: [
+            { label: "Business", value: businessName },
+            { label: "Channel", value: channel },
+            { label: "Audience", value: audience },
+          ],
+        };
+      },
+    };
+
+    this.tools.set(getRecentMarketingContentTool.name, getRecentMarketingContentTool);
+    this.tools.set(generateMarketingBriefTool.name, generateMarketingBriefTool);
   }
 
   /**
@@ -3231,7 +3339,7 @@ export class AgentToolRegistry {
   }
 
   /**
-   * Registers Shared Multilingual Voice Synthesis Tool for all 10 agents
+   * Registers Shared Multilingual Voice Synthesis Tool
    */
   private registerMultilingualVoiceTools() {
     const synthesizeVoiceTool: AgentToolDef = {

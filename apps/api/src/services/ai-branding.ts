@@ -7,21 +7,22 @@ export const MASSIVE_MENTOR_AI = "Massive Mentor AI";
 
 /** Daily AI action caps by commercial plan tier. */
 export const AI_PLAN_DAILY_ACTIONS = {
+  free: 0,
   starter: 50,
-  professional: 150,
-  business: 300,
+  professional: 300,
+  business: 500,
   /** High default; settings.aiQuota.dailyRequests can customize further. */
   enterprise: 5000,
 } as const;
 
-export type AiPlanLabel = "Starter" | "Professional" | "Business" | "Enterprise";
+export type AiPlanLabel = "Free" | "Starter" | "Professional" | "Business" | "Enterprise";
 
 export function resolveAiPlanTier(plan: string | null | undefined): {
   planKey: keyof typeof AI_PLAN_DAILY_ACTIONS;
   planLabel: AiPlanLabel;
   dailyRequests: number;
 } {
-  const p = String(plan || "starter").toLowerCase();
+  const p = String(plan || "free").toLowerCase();
   if (
     p.includes("enterprise") ||
     p.includes("white_label") ||
@@ -48,11 +49,18 @@ export function resolveAiPlanTier(plan: string | null | undefined): {
       dailyRequests: AI_PLAN_DAILY_ACTIONS.professional,
     };
   }
-  // starter, basic, trial, unknown → Starter tier caps
+  if (p.includes("starter") || p.includes("basic")) {
+    return {
+      planKey: "starter",
+      planLabel: "Starter",
+      dailyRequests: AI_PLAN_DAILY_ACTIONS.starter,
+    };
+  }
+  // Free plan / unassigned / trial → Free tier caps (0 actions)
   return {
-    planKey: "starter",
-    planLabel: "Starter",
-    dailyRequests: AI_PLAN_DAILY_ACTIONS.starter,
+    planKey: "free",
+    planLabel: "Free",
+    dailyRequests: AI_PLAN_DAILY_ACTIONS.free,
   };
 }
 
@@ -62,11 +70,18 @@ export function formatDailyAiQuotaExceededMessage(opts: {
   dailyLimit: number;
 }): string {
   const limit = opts.dailyLimit;
-  const plan = opts.planLabel || "Starter";
+  const plan = opts.planLabel || "Free";
+  if (plan === "Free" || limit <= 0) {
+    return [
+      `${MASSIVE_MENTOR_AI} requires a paid subscription`,
+      `AI features are not included on the Free plan.`,
+      `Upgrade to the Professional plan to unlock the complete AI & Automation Suite with full access.`,
+    ].join("\n");
+  }
   return [
     `${MASSIVE_MENTOR_AI} usage limit reached`,
     `You've used your ${limit} AI actions for today on the ${plan} plan.`,
-    `Please try again after the daily limit resets.`,
+    `Please try again after the daily limit resets or upgrade to Professional.`,
   ].join("\n");
 }
 

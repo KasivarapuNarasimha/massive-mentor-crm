@@ -22,14 +22,14 @@ model User {
   platformRole  String    @default("user")
   /// Soft-disable: cannot login
   isDisabled    Boolean   @default(false)
-  /// Incremented on password change â€” JWT must match or session is revoked
+  /// Incremented on password change — JWT must match or session is revoked
   tokenVersion  Int       @default(0)
   /// Enterprise security: last successful login
   lastLoginAt   DateTime?
   lastLoginIp   String?
   /// Password lifecycle (MFA-ready security profile)
   passwordChangedAt DateTime?
-  /// Future MFA flags â€” no OTP flow yet; columns reserved for 2FA without redesign
+  /// Future MFA flags — no OTP flow yet; columns reserved for 2FA without redesign
   mfaEnabled    Boolean   @default(false)
   mfaEnrolledAt DateTime?
   /// UI theme preference: light | dark | system (default)
@@ -77,7 +77,7 @@ model User {
   meetingAttendances   MeetingAttendance[]
   locationLiveState    UserLocationState?
 
-  // AI Business OS â€” tenancy (Phase 1)
+  // AI Business OS — tenancy (Phase 1)
   ownedBusinesses  Business[]       @relation("BusinessOwner")
   businessMembers  BusinessMember[]
   auditLogs        AuditLog[]       @relation("AuditActor")
@@ -89,15 +89,14 @@ model User {
   approvalRequestsCreated ApprovalRequest[] @relation("ApprovalRequester")
   approvalActions         ApprovalAction[]
 
-  /// Mobile push device tokens (Phase 3) â€” user-scoped; businessId is hint only
+  /// Mobile push device tokens (Phase 3) — user-scoped; businessId is hint only
   devicePushTokens DevicePushToken[]
-
-  // Cloud Telephony
+  createdApiKeys   ApiKey[]
+  // Cloud Telephony Relations
   telephonyAgents         TelephonyAgent[]
   telephonyCalls          TelephonyCall[]
   telephonyCallNotes      TelephonyCallNote[]
-
-  // Phase 2: Agent Runtime
+  // Phase 2: Agent Runtime Relations
   agentRuns               AgentRun[]
   agentAuditLogs          AgentAuditLog[]
 }
@@ -125,7 +124,7 @@ model UserSession {
   revokedAt       DateTime?
   /// logout | force_logout | session_limit | password_change | disabled | expired | takeover
   revokedReason   String?
-  /// Support-mode / MFA challenge flags (JSON) â€” future-ready
+  /// Support-mode / MFA challenge flags (JSON) — future-ready
   meta            Json?
 
   @@index([userId, revokedAt])
@@ -161,14 +160,14 @@ model LoginEvent {
   @@index([ipAddress, createdAt])
 }
 
-/// One-time password reset tokens (store hash only â€” never raw token)
+/// One-time password reset tokens (store hash only — never raw token)
 model PasswordResetToken {
   id        String   @id @default(cuid())
   userId    String
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   /// SHA-256 hex of the raw token sent by email
   tokenHash String   @unique
-  /// customer | admin â€” portal that requested the reset
+  /// customer | admin — portal that requested the reset
   portal    String
   expiresAt DateTime
   usedAt    DateTime?
@@ -191,7 +190,7 @@ model BusinessProfile {
   employeeCount Int?
   /// ISO 4217 code: INR, USD, EUR, GBP, AED, SAR, SGD, AUD, CAD
   currency      String   @default("INR")
-  /// Display range for selected currency (e.g. "â‚¹5â€“â‚¹25 Lakhs" or "$50K - $200K")
+  /// Display range for selected currency (e.g. "₹5–₹25 Lakhs" or "$50K - $200K")
   annualRevenue String?
   stage         String?
   targetMarket  String?
@@ -271,13 +270,10 @@ model MarketingContent {
 
   aiModel          String
   createdAt        DateTime @default(now())
-
-  @@index([businessId, createdAt])
-  @@index([userId, createdAt])
 }
 
 // =====================================================
-// AI Business OS â€” Tenancy (Phase 1)
+// AI Business OS — Tenancy (Phase 1)
 // Business is the multi-tenant root. Dual-scope period:
 // CRM still filters by userId; businessId is backfilled
 // and attached for future template/config phases.
@@ -297,7 +293,7 @@ model Business {
   status           String   @default("active") // active | suspended | deleted
   settings         Json?
 
-  // â€”â€” SaaS portal isolation (production multi-portal architecture) â€”â€”
+  // —— SaaS portal isolation (production multi-portal architecture) ——
   /// customer = real tenant workspace; demo = product demo only (never mix with customers)
   portalKind       String   @default("customer") // customer | demo
   isDemo           Boolean  @default(false)
@@ -310,7 +306,7 @@ model Business {
   /// Configured trial length (default 3 days per SaaS product rules)
   trialDays        Int      @default(3)
   isTrial          Boolean  @default(true)
-  /// Hard lock â€” CRM blocked until subscribe / Super Admin unlock
+  /// Hard lock — CRM blocked until subscribe / Super Admin unlock
   isLocked         Boolean  @default(false)
   /// Days after subscriptionEndsAt before hard lock (renewal grace)
   gracePeriodDays  Int      @default(3)
@@ -338,7 +334,6 @@ model Business {
   updatedAt        DateTime @updatedAt
 
   members   BusinessMember[]
-  teamChatConversations TeamChatConversation[]
   config    BusinessConfig?
   installs  TemplateInstall[]
   contacts  Contact[]
@@ -361,7 +356,6 @@ model Business {
   billingPayments    BillingPayment[]
   integrations       Integration[]
   leadAssignmentBatches LeadAssignmentBatch[]
-  importBatches      ImportBatch[]
   mediaFolders       MediaFolder[]
   mediaAssets        MediaAsset[]
   mediaKits          MediaKit[]
@@ -374,9 +368,11 @@ model Business {
   whatsappAssignRules   WhatsAppAssignRule[]
   whatsappSlaPolicies   WhatsAppSlaPolicy[]
   whatsappBroadcasts    WhatsAppBroadcast[]
-  marketingContents     MarketingContent[]
+  documents             Document[]
+  teamChatConversations TeamChatConversation[]
+  integrationSubscriptions IntegrationSubscription[]
 
-  /// ERP Phase 2 â€” products / inventory / purchasing (additive)
+  /// ERP Phase 2 — products / inventory / purchasing (additive)
   productCategories   ProductCategory[]
   products            Product[]
   warehouses          Warehouse[]
@@ -392,29 +388,18 @@ model Business {
   salesOrders         SalesOrder[]
   salesOrderItems     SalesOrderItem[]
 
+  /// Public API & AI Automation Integration Platform (Additive)
+  apiKeys              ApiKey[]
+  webhookEndpoints     WebhookEndpoint[]
+  webhookDeliveries    WebhookDelivery[]
+  automationExecutions AutomationExecution[]
+  apiUsageLogs         ApiUsageLog[]
+
   currentPlanId      String?
   currentPlan        SubscriptionPlan? @relation(fields: [currentPlanId], references: [id], onDelete: SetNull)
 
-  /// Mobile push device tokens (Phase 3) â€” optional business hint only; never used for ACL
+  /// Mobile push device tokens (Phase 3) — optional business hint only; never used for ACL
   devicePushTokens DevicePushToken[]
-
-  // Cloud Telephony
-  telephonyConfig     TelephonyConfiguration?
-  telephonyAgents     TelephonyAgent[]
-  telephonyCalls      TelephonyCall[]
-
-  // Phase 2: Agent Runtime & Budget Guardrails
-  agentDailySpendLimitInr   Decimal   @default(2500.00) @db.Decimal(12, 2)
-  agentMonthlySpendLimitInr Decimal   @default(50000.00) @db.Decimal(12, 2)
-  agentAutoApproveCeiling   Decimal   @default(500.00) @db.Decimal(12, 2)
-  agentExecutionPaused      Boolean   @default(false)
-
-  agentRuns                 AgentRun[]
-  agentSteps                AgentStep[]
-  agentApprovals            AgentApproval[]
-  agentAuditLogs            AgentAuditLog[]
-  agentBudgetReservations   AgentBudgetReservation[]
-  agentPolicyConfig         AgentPolicyConfig?
 
   @@index([ownerUserId])
   @@index([status])
@@ -423,30 +408,27 @@ model Business {
   @@index([isDemo])
   @@index([plan, planStatus])
   @@index([isLocked, trialEndsAt])
+  // Phase 2: Agent Runtime Governance
+  importBatches             ImportBatch[]
+  marketingContents         MarketingContent[]
+  telephonyConfig           TelephonyConfiguration?
+  telephonyAgents           TelephonyAgent[]
+  telephonyCalls            TelephonyCall[]
+  agentDailySpendLimitInr   Decimal   @default(2000.00) @db.Decimal(12, 2)
+  agentMonthlySpendLimitInr Decimal   @default(20000.00) @db.Decimal(12, 2)
+  agentAutoApproveCeiling   Decimal   @default(500.00) @db.Decimal(12, 2)
+  agentExecutionPaused      Boolean   @default(false)
+  agentRuns                 AgentRun[]
+  agentSteps                AgentStep[]
+  agentApprovals            AgentApproval[]
+  agentAuditLogs            AgentAuditLog[]
+  agentBudgetReservations   AgentBudgetReservation[]
+  agentPolicyConfig         AgentPolicyConfig?
 }
 
-// â”€â”€â”€ Enterprise Lead Assignment History â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── Enterprise Lead Assignment History ─────────────────────────────────────
 
 /// One bulk / single assignment operation (history is append-only; edits audited)
-/// One row per CSV/Excel import run â€” used for New vs Old lead identification.
-model ImportBatch {
-  id          String   @id @default(cuid())
-  businessId  String
-  business    Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  actorUserId String
-  filename    String?
-  /// Newly created contacts in this run
-  createdCount Int     @default(0)
-  /// Existing contacts updated (not stamped as new)
-  updatedCount Int     @default(0)
-  createdAt   DateTime @default(now())
-
-  contacts Contact[]
-
-  @@index([businessId, createdAt])
-  @@index([actorUserId, createdAt])
-}
-
 model LeadAssignmentBatch {
   id          String   @id @default(cuid())
   /// Display sequence per workspace (Assignment #N)
@@ -508,7 +490,7 @@ model LeadAssignmentItem {
   @@index([userId])
 }
 
-// â”€â”€â”€ WhatsApp caption templates (global + personal) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── WhatsApp caption templates (global + personal) ─────────────────────────
 
 model WhatsAppCaptionTemplate {
   id              String   @id @default(cuid())
@@ -536,7 +518,7 @@ model WhatsAppCaptionTemplate {
   @@index([businessId, lastUsedAt])
 }
 
-// â”€â”€â”€ Media Library (brochures, catalogs, WhatsApp file sharing) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── Media Library (brochures, catalogs, WhatsApp file sharing) ─────────────
 
 model MediaFolder {
   id              String   @id @default(cuid())
@@ -575,7 +557,7 @@ model MediaAsset {
   /// Optional public CDN URL (S3/public)
   publicUrl       String?
   captionDefault  String?  @db.Text
-  /// Searchable tags (brochure, pricing, catalog, â€¦)
+  /// Searchable tags (brochure, pricing, catalog, …)
   tags            String[] @default([])
   downloadCount   Int      @default(0)
   whatsappSendCount Int    @default(0)
@@ -735,7 +717,7 @@ model MediaKitItem {
   @@index([kitId])
 }
 
-/// Every media send (WhatsApp / future email/SMS) â€” never deleted
+/// Every media send (WhatsApp / future email/SMS) — never deleted
 model MediaSendLog {
   id            String   @id @default(cuid())
   businessId    String
@@ -771,7 +753,7 @@ model MediaSendLog {
 }
 
 // =====================================================
-// Platform (Super Admin) â€” customer metadata & ops
+// Platform (Super Admin) — customer metadata & ops
 // Separate from customer CRM workspace data access paths.
 // =====================================================
 
@@ -829,7 +811,7 @@ model SupportTicket {
 }
 
 // =====================================================
-// Phase 2 â€” Industry Template Engine (configuration-driven)
+// Phase 2 — Industry Template Engine (configuration-driven)
 // Templates are data packages. No industry-specific code paths.
 // =====================================================
 
@@ -908,7 +890,7 @@ model BusinessMember {
   business    Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
   userId      String
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  /// Business role key: ceo | business_admin | sales_manager | sales_executive | marketing | finance | support | â€¦
+  /// Business role key: ceo | business_admin | sales_manager | sales_executive | marketing | finance | support | …
   role        String   @default("owner")
   /// Module access: { modules: string[], template?: string, customized?: boolean }
   permissions Json?
@@ -922,7 +904,7 @@ model BusinessMember {
 /// Catalog of CRM modules Super Admin can grant (future modules = new rows, no code change required for catalog UI)
 model CrmModule {
   id          String   @id @default(cuid())
-  /// Stable key: dashboard, leads, finance, billing, â€¦
+  /// Stable key: dashboard, leads, finance, billing, …
   key         String   @unique
   label       String
   description String?
@@ -933,7 +915,7 @@ model CrmModule {
   category    String?
   sortOrder   Int      @default(0)
   isActive    Boolean  @default(true)
-  /// If true, always granted (profile, appearance) â€” still listed for transparency
+  /// If true, always granted (profile, appearance) — still listed for transparency
   alwaysOn    Boolean  @default(false)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
@@ -941,7 +923,7 @@ model CrmModule {
   @@index([isActive, sortOrder])
 }
 
-/// Default module sets per portal/role template (CEO, Sales Executive, â€¦)
+/// Default module sets per portal/role template (CEO, Sales Executive, …)
 model RolePermissionTemplate {
   id        String   @id @default(cuid())
   roleKey   String   @unique
@@ -999,8 +981,8 @@ model Contact {
   phone           String?
   company         String?
   source          String?
-  value           Decimal? @db.Decimal(18, 2) // potential or lifetime value (CRM only â€” not auto-Finance)
-  /// not_revenue | expected | received â€” explicit intent for Finance; never auto-infer from value alone
+  value           Decimal? @db.Decimal(18, 2) // potential or lifetime value (CRM only — not auto-Finance)
+  /// not_revenue | expected | received — explicit intent for Finance; never auto-infer from value alone
   financialStatus String?
   description     String?  @db.Text
   lastContactedAt DateTime?
@@ -1021,11 +1003,6 @@ model Contact {
   deletedAt       DateTime?
   deletedByUserId String?
 
-  /// Set only when this contact was first created by a CSV/Excel import batch.
-  /// Null = legacy / manual / never imported as new. Not updated on re-import match.
-  importBatchId   String?
-  importBatch     ImportBatch? @relation(fields: [importBatchId], references: [id], onDelete: SetNull)
-
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
@@ -1034,7 +1011,6 @@ model Contact {
   meetings  Meeting[]
   salesOrders SalesOrder[]
   aiGenerations AiGeneration[]
-  telephonyCalls TelephonyCall[]
   // notes and documents are fetched polymorphically via entityType/entityId (see crm.service)
 
   @@index([businessId])
@@ -1044,6 +1020,11 @@ model Contact {
   @@index([businessId, status])
   @@index([businessId, type, status])
   @@index([assignedTo])
+  // Import batch tracking
+  importBatchId   String?
+  importBatch     ImportBatch? @relation(fields: [importBatchId], references: [id], onDelete: SetNull)
+  // Cloud Telephony
+  telephonyCalls  TelephonyCall[]
   @@index([businessId, importBatchId])
   @@index([importBatchId])
 }
@@ -1155,7 +1136,6 @@ model Deal {
   tasks    Task[]
   meetings Meeting[]
   salesOrders SalesOrder[]
-  telephonyCalls TelephonyCall[]
 
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
@@ -1164,6 +1144,8 @@ model Deal {
   @@index([businessId, stage])
   @@index([contactId])
   @@index([userId, stage])
+  // Cloud Telephony
+  telephonyCalls  TelephonyCall[]
 }
 
 model Task {
@@ -1184,7 +1166,7 @@ model Task {
   dueDate     DateTime?
   status      String   @default("todo") // todo, in_progress, done
   priority    String?  // low, medium, high
-  /// Tenant custom field values (Settings â†’ Custom Fields)
+  /// Tenant custom field values (Settings → Custom Fields)
   customFields Json     @default("{}")
 
   createdAt   DateTime @default(now())
@@ -1214,7 +1196,7 @@ model Meeting {
   durationMin Int?
   notes       String?  @db.Text
   outcome     String?
-  /// Tenant custom field values (Settings â†’ Custom Fields)
+  /// Tenant custom field values (Settings → Custom Fields)
   customFields Json     @default("{}")
 
   createdAt   DateTime @default(now())
@@ -1228,7 +1210,7 @@ model Meeting {
 // =====================================================
 // Field Sales Location Tracking
 // Precise GPS only when browser grants permission.
-// IP fallback stores city/state/country only â€” never fabricated locality.
+// IP fallback stores city/state/country only — never fabricated locality.
 // =====================================================
 
 /// Immutable audit trail of location-related events
@@ -1243,7 +1225,7 @@ model LocationEvent {
   eventType  String
   recordedAt DateTime @default(now())
 
-  /// Precise coordinates â€” only when source=gps
+  /// Precise coordinates — only when source=gps
   latitude   Float?
   longitude  Float?
   accuracyM  Float?
@@ -1257,7 +1239,7 @@ model LocationEvent {
   source     String   @default("unknown")
 
   fullAddress String?  @db.Text
-  /// Area/locality â€” only from reverse-geocode of GPS (never from IP)
+  /// Area/locality — only from reverse-geocode of GPS (never from IP)
   locality    String?
   city        String?
   state       String?
@@ -1418,6 +1400,9 @@ model Document {
   userId      String
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  businessId  String?
+  business    Business? @relation(fields: [businessId], references: [id], onDelete: SetNull)
+
   // Polymorphic attachment - queried via entityType + entityId
   entityType  String?  // optional attachment to any entity
   entityId    String?
@@ -1427,6 +1412,7 @@ model Document {
 
   createdAt   DateTime @default(now())
 
+  @@index([businessId, createdAt])
   @@index([userId, createdAt])
   @@index([entityType, entityId])
 }
@@ -1459,14 +1445,14 @@ model Activity {
 
 /// Mobile OS push tokens (FCM Android first; APNs/FCM iOS later).
 /// Authorization for Team Activity is ALWAYS re-checked at send time via
-/// membership + canViewTeamActivity(event.businessId) â€” NEVER trust businessId here.
+/// membership + canViewTeamActivity(event.businessId) — NEVER trust businessId here.
 model DevicePushToken {
   id            String    @id @default(cuid())
 
   userId        String
   user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  /// Optional last-known workspace hint only â€” NOT an authorization source
+  /// Optional last-known workspace hint only — NOT an authorization source
   businessId    String?
   business      Business? @relation(fields: [businessId], references: [id], onDelete: SetNull)
 
@@ -1534,6 +1520,29 @@ model Integration {
   @@unique([userId, provider])
   @@index([userId])
   @@index([businessId, provider])
+}
+
+/// Paid recurring subscription for platform integrations (₹599/month per integration per workspace)
+model IntegrationSubscription {
+  id              String    @id @default(cuid())
+  businessId      String
+  business        Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  provider        String    // e.g. "whatsapp", "instagram", "telegram", "slack", etc.
+  /// pending | active | cancelled | expired
+  status          String    @default("pending")
+  monthlyPrice    Int       @default(599) // in INR (₹599 default)
+  currency        String    @default("INR")
+  startDate       DateTime  @default(now())
+  renewalDate     DateTime?
+  cancelledAt     DateTime?
+  paymentId       String?
+  autoRenew       Boolean   @default(true)
+  metadata        Json?     // plan notes, price snapshot, GST breakdown
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@unique([businessId, provider])
+  @@index([businessId, status])
 }
 
 model Team {
@@ -1613,7 +1622,7 @@ model TeamChatMessage {
 }
 
 // =====================================================
-// Phase 4 â€” Finance (production)
+// Phase 4 — Finance (production)
 // =====================================================
 
 model Invoice {
@@ -1639,7 +1648,7 @@ model Invoice {
   sourceType  String?
   /// Deal id or Contact id when sourceType is set
   sourceId    String?
-  /// Tenant custom field values (Settings â†’ Custom Fields)
+  /// Tenant custom field values (Settings → Custom Fields)
   customFields Json     @default("{}")
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
@@ -1654,6 +1663,7 @@ model Invoice {
   @@index([userId])
   @@index([dueDate])
   @@index([businessId, sourceType, sourceId])
+  // Commercial Quotation Engine
   commercialConversion QuotationInvoiceConversion?
   @@unique([businessId,id])
 }
@@ -1672,7 +1682,7 @@ model Expense {
   expenseDate DateTime @default(now())
   vendor      String?
   notes       String?  @db.Text
-  /// Tenant custom field values (Settings â†’ Custom Fields)
+  /// Tenant custom field values (Settings → Custom Fields)
   customFields Json     @default("{}")
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
@@ -1694,7 +1704,7 @@ model Payment {
   reference   String?
   paidAt      DateTime @default(now())
   notes       String?  @db.Text
-  /// Tenant custom field values (Settings â†’ Custom Fields)
+  /// Tenant custom field values (Settings → Custom Fields)
   customFields Json     @default("{}")
   createdAt   DateTime @default(now())
 
@@ -1703,7 +1713,7 @@ model Payment {
   @@index([userId])
 }
 
-/// WhatsApp Conversation Center â€” one thread per phone within a business
+/// WhatsApp Conversation Center — one thread per phone within a business
 model WhatsAppConversation {
   id                   String   @id @default(cuid())
   businessId           String
@@ -1826,9 +1836,9 @@ model WhatsAppSlaPolicy {
   businessId               String
   business                 Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
   isActive                 Boolean  @default(true)
-  /// Minutes without agent reply after inbound â†’ notify manager
+  /// Minutes without agent reply after inbound → notify manager
   escalateManagerMinutes   Int      @default(15)
-  /// Minutes without agent reply â†’ notify business admin
+  /// Minutes without agent reply → notify business admin
   escalateAdminMinutes     Int      @default(30)
   createdAt                DateTime @default(now())
   updatedAt                DateTime @updatedAt
@@ -1900,7 +1910,7 @@ model WhatsAppMessage {
   mediaName     String?
   /// Speech-to-text for voice notes
   transcript    String?  @db.Text
-  /// Private note â€” never sent to customer
+  /// Private note — never sent to customer
   isInternal    Boolean  @default(false)
   waMessageId   String?
   templateName  String?
@@ -1946,7 +1956,7 @@ model BackupRecord {
   /// AES-256-GCM auth tag (hex)
   encryptionTag    String?
   compression      String   @default("gzip")
-  /// 0â€“100
+  /// 0–100
   progress         Int      @default(0)
   rowCounts        Json?
   errorMessage     String?  @db.Text
@@ -2001,11 +2011,11 @@ model BackupSchedule {
   /// daily | weekly | monthly
   cadence       String
   enabled       Boolean  @default(true)
-  /// 0â€“23 UTC
+  /// 0–23 UTC
   hourUtc       Int      @default(2)
-  /// 0â€“6 for weekly (Sun=0)
+  /// 0–6 for weekly (Sun=0)
   dayOfWeek     Int?
-  /// 1â€“28 for monthly
+  /// 1–28 for monthly
   dayOfMonth    Int?
   /// full | business_all (each customer business)
   backupType    String   @default("full")
@@ -2055,7 +2065,7 @@ model ApprovalStepDef {
   /// 1-based level order
   level       Int
   name        String?
-  /// Approver role (business_admin, finance, manager, ceo, â€¦) OR empty if userId set
+  /// Approver role (business_admin, finance, manager, ceo, …) OR empty if userId set
   approverRole String?
   /// Specific approver user (optional override)
   approverUserId String?
@@ -2075,7 +2085,7 @@ model ApprovalRequest {
   workflow       ApprovalWorkflow? @relation(fields: [workflowId], references: [id], onDelete: SetNull)
   /// discount | proposal | invoice | expense | leave | purchase | custom
   type           String
-  /// Linked CRM entity (invoice, expense, deal, â€¦)
+  /// Linked CRM entity (invoice, expense, deal, …)
   entityType     String?
   entityId       String?
   title          String
@@ -2119,7 +2129,7 @@ model ApprovalAction {
 }
 
 // =====================================================
-// SaaS Billing â€” Subscription Plans, Subscriptions, Payments (Razorpay)
+// SaaS Billing — Subscription Plans, Subscriptions, Payments (Razorpay)
 // Separate from CRM finance Payment (customer invoices inside a tenant).
 // =====================================================
 
@@ -2179,7 +2189,7 @@ model Subscription {
   @@index([trialEndDate])
 }
 
-/// SaaS / Razorpay payments (platform billing) â€” not CRM client invoice payments
+/// SaaS / Razorpay payments (platform billing) — not CRM client invoice payments
 model BillingPayment {
   id                 String   @id @default(cuid())
   businessId         String
@@ -2308,27 +2318,25 @@ model AiUsageEvent {
   /// YYYY-MM for monthly rollups
   monthKey   String
   metadata   Json?
-
-  // Phase 2: Agent Runtime Additions
-  runId            String?
-  run              AgentRun? @relation(fields: [runId], references: [id], onDelete: SetNull)
-  costType         String?   @default("AI_TOKENS") // "AI_TOKENS", "AD_SPEND", "TOOL_EXTERNAL"
-  promptTokens     Int?      @default(0)
-  completionTokens Int?      @default(0)
-  costInr          Decimal?  @default(0.00) @db.Decimal(10, 4)
-  externalCostInr  Decimal?  @default(0.00) @db.Decimal(12, 2)
-
   createdAt  DateTime @default(now())
 
   @@index([businessId, dayKey])
   @@index([businessId, monthKey])
   @@index([userId, dayKey])
   @@index([feature, createdAt])
+  // Phase 2: Agent Runtime Cost Tracking
+  runId            String?
+  run              AgentRun? @relation(fields: [runId], references: [id], onDelete: SetNull)
+  costType         String?   @default("AI_TOKENS")
+  promptTokens     Int?      @default(0)
+  completionTokens Int?      @default(0)
+  costInr          Decimal?  @default(0.00) @db.Decimal(10, 4)
+  externalCostInr  Decimal?  @default(0.00) @db.Decimal(12, 2)
   @@index([runId])
 }
 
 // =====================================================
-// ERP Phase 2 â€” Products, Inventory, Vendors, Purchases
+// ERP Phase 2 — Products, Inventory, Vendors, Purchases
 // Additive only. All rows require non-null businessId.
 // Stock source of truth = StockMovement; InventoryBalance is materialized.
 // Do NOT duplicate Invoice / Payment / Expense / P&L.
@@ -2371,7 +2379,7 @@ model Product {
   taxRate         Decimal? @db.Decimal(8, 4)
   reorderLevel    Decimal? @db.Decimal(18, 4)
   isActive        Boolean  @default(true)
-  /// Tenant custom field values (Settings â†’ Custom Fields)
+  /// Tenant custom field values (Settings → Custom Fields)
   customFields    Json     @default("{}")
   createdByUserId String?
   deletedAt       DateTime?
@@ -2415,7 +2423,7 @@ model Warehouse {
   @@index([businessId, isActive])
 }
 
-/// Materialized on-hand qty per product Ã— warehouse (updated with StockMovement in same TX)
+/// Materialized on-hand qty per product × warehouse (updated with StockMovement in same TX)
 model InventoryBalance {
   id          String   @id @default(cuid())
   businessId  String
@@ -2435,7 +2443,7 @@ model InventoryBalance {
   @@index([businessId, productId])
 }
 
-/// Append-only stock ledger â€” source of truth for inventory
+/// Append-only stock ledger — source of truth for inventory
 model StockMovement {
   id              String   @id @default(cuid())
   businessId      String
@@ -2446,7 +2454,7 @@ model StockMovement {
   warehouse       Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
   /// purchase_in | sale_out | adjustment | transfer_in | transfer_out | return_in | return_out | opening
   type            String
-  /// Signed quantity: + inbound, âˆ’ outbound
+  /// Signed quantity: + inbound, − outbound
   qty             Decimal  @db.Decimal(18, 4)
   unitCost        Decimal? @db.Decimal(18, 4)
   /// purchase_order | goods_receipt | purchase_return | invoice | manual | transfer
@@ -2475,7 +2483,7 @@ model Vendor {
   paymentTerms    String?
   notes           String?  @db.Text
   isActive        Boolean  @default(true)
-  /// Tenant custom field values (Settings â†’ Custom Fields)
+  /// Tenant custom field values (Settings → Custom Fields)
   customFields    Json     @default("{}")
   createdByUserId String?
   deletedAt       DateTime?
@@ -2634,7 +2642,7 @@ model PurchaseReturnItem {
 }
 
 // =====================================================
-// ERP Phase 2.5 â€” Sales Orders (CRM Deal â†’ stock out â†’ Finance)
+// ERP Phase 2.5 — Sales Orders (CRM Deal → stock out → Finance)
 // Additive only. Invoice/Payment reused via sourceType=sales_order.
 // =====================================================
 
@@ -2694,9 +2702,120 @@ model SalesOrderItem {
   @@index([businessId, productId])
 }
 
-// =========================================================================
-// CLOUD TELEPHONY DIALER MODULE (SMARTFLO & MULTI-PROVIDER)
-// =========================================================================
+// =====================================================
+// Public API & AI Automation Integration Platform
+// Additive models for Developer API Keys, Webhooks,
+// External Automation Executions, and Usage Logging.
+// =====================================================
+
+model ApiKey {
+  id              String    @id @default(cuid())
+  businessId      String
+  business        Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  name            String
+  keyPrefix       String    // mm_live_xxxx...
+  keyHash         String    @unique // SHA-256 hash of plaintext key
+  scopes          String[]  @default([])
+  status          String    @default("active") // active | revoked | expired
+  ipRestrictions  String[]  @default([])
+  expiresAt       DateTime?
+  lastUsedAt      DateTime?
+  createdByUserId String?
+  createdByUser   User?     @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  usageLogs       ApiUsageLog[]
+
+  @@index([businessId, status])
+  @@index([keyHash])
+}
+
+model WebhookEndpoint {
+  id           String    @id @default(cuid())
+  businessId   String
+  business     Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  url          String
+  secret       String    // Secret used for HMAC-SHA256 signature
+  events       String[]  // lead.created, ai.lead.scored, etc.
+  isActive     Boolean   @default(true)
+  failureCount Int       @default(0)
+  description  String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  deliveries   WebhookDelivery[]
+
+  @@index([businessId, isActive])
+}
+
+model WebhookDelivery {
+  id           String           @id @default(cuid())
+  endpointId   String
+  endpoint     WebhookEndpoint  @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+  businessId   String
+  business     Business         @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  event        String
+  payload      Json
+  statusCode   Int?
+  responseBody String?          @db.Text
+  durationMs   Int              @default(0)
+  status       String           @default("pending") // pending | success | failed | retrying
+  attempts     Int              @default(1)
+  nextRetryAt  DateTime?
+  error        String?          @db.Text
+  createdAt    DateTime         @default(now())
+
+  @@index([endpointId, createdAt])
+  @@index([businessId, status])
+}
+
+model AutomationExecution {
+  id             String    @id @default(cuid())
+  businessId     String
+  business       Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  automationId   String?
+  automationKey  String
+  triggerSource  String    @default("api") // api | webhook | manual | system
+  idempotencyKey String?
+  status         String    @default("queued") // queued | running | completed | failed
+  inputPayload   Json      @default("{}")
+  outputPayload  Json?
+  steps          Json      @default("[]")
+  durationMs     Int       @default(0)
+  error          String?   @db.Text
+  startedAt      DateTime  @default(now())
+  completedAt    DateTime?
+  createdAt      DateTime  @default(now())
+
+  @@unique([businessId, idempotencyKey])
+  @@index([businessId, status, createdAt])
+  @@index([automationKey])
+}
+
+model ApiUsageLog {
+  id         String    @id @default(cuid())
+  businessId String
+  business   Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  apiKeyId   String?
+  apiKey     ApiKey?   @relation(fields: [apiKeyId], references: [id], onDelete: SetNull)
+  endpoint   String
+  method     String
+  statusCode Int
+  durationMs Int       @default(0)
+  tokensUsed Int       @default(0)
+  ip         String?
+  userAgent  String?
+  createdAt  DateTime  @default(now())
+
+  @@index([businessId, createdAt])
+  @@index([apiKeyId, createdAt])
+}
+
+
+// =====================================================
+// MASSIVE MENTOR V2.0: AI Workforce & Telephony Enums
+// =====================================================
 
 enum TelephonyProviderType {
   SMARTFLO
@@ -2723,7 +2842,71 @@ enum CallStatus {
   CANCELED
 }
 
-/// Tenant-level Telephony Configuration
+enum AgentType {
+  MARKETING_AGENT
+  SALES_AGENT
+  OPERATIONS_AGENT
+  SUPPORT_AGENT
+  AI_CRO_AGENT
+}
+
+enum AgentRunStatus {
+  QUEUED
+  RUNNING
+  WAITING_FOR_APPROVAL
+  PAUSED
+  COMPLETED
+  FAILED
+  KILLED
+}
+
+enum AgentStepType {
+  PLAN
+  TOOL_CALL
+  OBSERVATION
+  DECISION
+  APPROVAL_REQUEST
+  FINAL_OUTPUT
+}
+
+enum StepStatus {
+  PENDING
+  RUNNING
+  SUCCESS
+  FAILED
+  SKIPPED
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  EXPIRED
+  CANCELLED
+}
+
+// =====================================================
+// MASSIVE MENTOR V2.0: AI Workforce, Telephony, Quotation Engine Models
+// =====================================================
+
+model ImportBatch {
+  id          String   @id @default(cuid())
+  businessId  String
+  business    Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  actorUserId String
+  filename    String?
+  /// Newly created contacts in this run
+  createdCount Int     @default(0)
+  /// Existing contacts updated (not stamped as new)
+  updatedCount Int     @default(0)
+  createdAt   DateTime @default(now())
+
+  contacts Contact[]
+
+  @@index([businessId, createdAt])
+  @@index([actorUserId, createdAt])
+}
+
 model TelephonyConfiguration {
   id                 String                @id @default(cuid())
   businessId         String                @unique
@@ -2752,7 +2935,6 @@ model TelephonyConfiguration {
   @@index([businessId])
 }
 
-/// Agent-level Telephony Mapping
 model TelephonyAgent {
   id               String                 @id @default(cuid())
   businessId       String
@@ -2781,7 +2963,6 @@ model TelephonyAgent {
   @@index([businessId, userId])
 }
 
-/// Comprehensive Call Detail Record (CDR)
 model TelephonyCall {
   id                String                 @id @default(cuid())
   businessId        String
@@ -2834,7 +3015,6 @@ model TelephonyCall {
   @@index([providerCallId])
 }
 
-/// Call Lifecycle Events (Ringing, Answered, Bridged, Ended)
 model TelephonyCallEvent {
   id        String        @id @default(cuid())
   callId    String
@@ -2846,7 +3026,6 @@ model TelephonyCallEvent {
   @@index([callId, createdAt])
 }
 
-/// Call Notes & Follow-up Disposition
 model TelephonyCallNote {
   id          String        @id @default(cuid())
   callId      String
@@ -2861,7 +3040,6 @@ model TelephonyCallNote {
   @@index([callId])
 }
 
-/// Webhook Idempotency & Audit Log
 model TelephonyWebhookEvent {
   id         String   @id @default(cuid())
   businessId String?
@@ -2877,54 +3055,6 @@ model TelephonyWebhookEvent {
   @@index([createdAt])
 }
 
-// =====================================================
-// PHASE 2: AUTONOMOUS AGENT RUNTIME MODELS
-// =====================================================
-
-enum AgentType {
-  MARKETING_AGENT
-  SALES_AGENT
-  OPERATIONS_AGENT
-  SUPPORT_AGENT
-  AI_CRO_AGENT
-}
-
-enum AgentRunStatus {
-  QUEUED
-  RUNNING
-  WAITING_FOR_APPROVAL
-  PAUSED
-  COMPLETED
-  FAILED
-  KILLED
-}
-
-enum AgentStepType {
-  PLAN
-  TOOL_CALL
-  OBSERVATION
-  DECISION
-  APPROVAL_REQUEST
-  FINAL_OUTPUT
-}
-
-enum StepStatus {
-  PENDING
-  RUNNING
-  SUCCESS
-  FAILED
-  SKIPPED
-}
-
-enum ApprovalStatus {
-  PENDING
-  APPROVED
-  REJECTED
-  EXPIRED
-  CANCELLED
-}
-
-/// Persistent execution lifecycle for an autonomous agent run
 model AgentRun {
   id                  String         @id @default(cuid())
   businessId          String
@@ -2979,7 +3109,6 @@ model AgentRun {
   @@index([parentRunId])
 }
 
-/// Individual atomic step within an agent run
 model AgentStep {
   id              String         @id @default(cuid())
   runId           String
@@ -3015,7 +3144,6 @@ model AgentStep {
   @@index([businessId, createdAt])
 }
 
-/// Founder approval gate for steps that exceed budget or touch sensitive boundaries
 model AgentApproval {
   id               String         @id @default(cuid())
   runId            String
@@ -3046,7 +3174,6 @@ model AgentApproval {
   @@index([runId])
 }
 
-/// Immutable Security & Compliance Audit Log
 model AgentAuditLog {
   id              String         @id @default(cuid())
   runId           String?
@@ -3068,7 +3195,6 @@ model AgentAuditLog {
   @@index([runId])
 }
 
-/// Atomic budget reservation holding funds during agent step execution
 model AgentBudgetReservation {
   id              String      @id @default(cuid())
   businessId      String
@@ -3086,7 +3212,6 @@ model AgentBudgetReservation {
   @@index([runId, stepNumber])
 }
 
-/// Workspace-specific agent policies and auto-approval customization
 model AgentPolicyConfig {
   id                    String    @id @default(cuid())
   businessId            String    @unique
@@ -3100,7 +3225,6 @@ model AgentPolicyConfig {
   updatedAt             DateTime  @updatedAt
 }
 
-/// Multi-instance PostgreSQL-backed SSE connection tracking for resource throttling
 model AgentSseConnection {
   id          String    @id @default(cuid())
   userId      String
@@ -3113,9 +3237,6 @@ model AgentSseConnection {
   @@index([heartbeatAt])
 }
 
-
-// Phase C commercial foundation; SQL migration adds lifecycle/sealing invariants.
-// CRM/business/user IDs deliberately have no deletion-blocking legacy relations.
 model QuotationSequence {
   businessId String
   year Int
@@ -3276,6 +3397,7 @@ model QuotationCustomerAccess {
   @@unique([businessId,id])
   @@index([businessId,revisionId])
 }
+
 model QuotationOtpChallenge {
   id String @id @default(cuid())
   businessId String
@@ -3293,6 +3415,7 @@ model QuotationOtpChallenge {
   @@unique([businessId,id])
   @@unique([businessId,accessId])
 }
+
 model CommercialDelivery {
   id String @id @default(cuid())
   businessId String
@@ -3308,6 +3431,7 @@ model CommercialDelivery {
   access QuotationCustomerAccess @relation(fields:[businessId,accessId],references:[businessId,id],onDelete:Restrict,onUpdate:Restrict)
   @@index([businessId,accessId,state])
 }
+
 model QuotationInvoiceConversion {
   id String @id @default(cuid())
   businessId String
@@ -3323,6 +3447,7 @@ model QuotationInvoiceConversion {
   @@unique([businessId,quotationId])
   @@unique([businessId,invoiceId])
 }
+
 model CommercialPaymentEntry {
   id String @id @default(cuid())
   businessId String

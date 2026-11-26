@@ -57,12 +57,21 @@ export function FeatureGate({
           Available on the <span className="text-violet-300 font-medium">{plan}</span>{" "}
           plan and above. Upgrade to unlock this module for your workspace.
         </p>
-        <Link
-          href="/dashboard/billing"
-          className="mt-8 inline-flex min-h-11 items-center justify-center rounded-xl bg-gradient-to-r from-violet-600 to-sky-600 px-6 text-sm font-semibold text-foreground shadow-lg shadow-violet-900/25 hover:opacity-95 transition"
-        >
-          View plans &amp; upgrade
-        </Link>
+        <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-3">
+          <button
+            type="button"
+            onClick={() => openLock(feature)}
+            className="w-full sm:w-auto min-h-11 inline-flex items-center justify-center rounded-xl bg-gradient-to-r from-violet-600 to-sky-600 px-6 text-sm font-semibold text-white shadow-lg shadow-violet-900/25 hover:opacity-95 transition"
+          >
+            Upgrade to {plan}
+          </button>
+          <Link
+            href="/dashboard/billing"
+            className="w-full sm:w-auto min-h-11 inline-flex items-center justify-center rounded-xl border border-border bg-card px-6 text-sm font-medium text-foreground hover:bg-muted transition"
+          >
+            Compare All Plans
+          </Link>
+        </div>
       </div>
     );
   }

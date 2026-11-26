@@ -29,10 +29,27 @@ export async function createBusinessWithTemplate(opts: {
   businessName: string;
   templateSlug: string;
   memberRole?: string;
+  plan?: string;
+  planStatus?: string;
+  isTrial?: boolean;
+  maxUsers?: number;
+  settings?: Record<string, unknown>;
 }): Promise<BusinessSummary> {
   await seedIndustryTemplates();
 
   const memberRole = opts.memberRole || "business_admin";
+  const plan = opts.plan || "free";
+  const isFreePlan = plan === "free";
+  const planStatus = opts.planStatus || "active";
+  const licenseStatus = "active";
+  const isTrial = opts.isTrial !== undefined ? opts.isTrial : !isFreePlan;
+  const maxUsers = opts.maxUsers ?? 1;
+  const settings = (opts.settings || {
+    signupMethod: "email",
+    onboardingCompleted: false,
+    tourCompleted: false,
+  }) as object;
+
   const business = await prisma.business.create({
     data: {
       name: opts.businessName.trim() || "My Business",
@@ -42,14 +59,16 @@ export async function createBusinessWithTemplate(opts: {
       // Customer portal workspace (demo sets isDemo/portalKind after create)
       portalKind: "customer",
       isDemo: false,
-      plan: "trial",
-      planStatus: "trial",
-      licenseStatus: "trial",
-      isTrial: true,
+      plan,
+      planStatus,
+      licenseStatus,
+      isTrial,
       isLocked: false,
-      trialDays: 3,
-      trialStartDate: new Date(),
-      trialEndsAt: new Date(Date.now() + 3 * 86400000),
+      trialDays: isFreePlan ? 0 : 3,
+      trialStartDate: isFreePlan ? null : new Date(),
+      trialEndsAt: isFreePlan ? null : new Date(Date.now() + 3 * 86400000),
+      maxUsers,
+      settings,
       members: {
         create: {
           userId: opts.ownerUserId,
@@ -277,6 +296,15 @@ export async function ensureDefaultBusiness(userId: string): Promise<BusinessSum
       status: "active",
       portalKind: "customer",
       isDemo: false,
+      plan: "free",
+      planStatus: "active",
+      licenseStatus: "active",
+      isTrial: false,
+      isLocked: false,
+      trialDays: 0,
+      trialStartDate: null,
+      trialEndsAt: null,
+      maxUsers: 1,
       templateSlug: industryHint ? industryHint.toLowerCase().replace(/\s+/g, "_") : null,
       members: {
         create: {

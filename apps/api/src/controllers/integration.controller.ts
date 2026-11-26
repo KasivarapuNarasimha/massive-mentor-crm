@@ -65,9 +65,10 @@ export async function configureIntegration(req: AuthenticatedRequest, res: Respo
 export async function validateWhatsAppHandler(req: AuthenticatedRequest, res: Response) {
   try {
     if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
-    const { accessToken, phoneNumberId, apiVersion } = req.body as {
+    const { accessToken, phoneNumberId, wabaId, apiVersion } = req.body as {
       accessToken?: string;
       phoneNumberId?: string;
+      wabaId?: string;
       apiVersion?: string;
     };
     const { validateWhatsAppCredentials } = await import("../services/integration.service.js");
@@ -78,6 +79,7 @@ export async function validateWhatsAppHandler(req: AuthenticatedRequest, res: Re
     const result = await validateWhatsAppCredentials({
       accessToken: normalizeWhatsAppAccessToken(accessToken),
       phoneNumberId,
+      wabaId,
       apiVersion,
     });
     if (!result.ok) {

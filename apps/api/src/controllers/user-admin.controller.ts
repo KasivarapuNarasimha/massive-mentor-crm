@@ -28,7 +28,7 @@ const updateUserSchema = z.object({
 });
 
 function adminStatus(message: string) {
-  if (message.includes("Only Business Admin") || message.includes("Only CEO")) return 403;
+  if (message.includes("Only Business Admin") || message.includes("Only CEO") || message.includes("limit reached")) return 403;
   if (message.includes("already")) return 409;
   if (message.includes("not a member") || message.includes("not found")) return 404;
   return 400;
@@ -51,7 +51,8 @@ export async function createUser(req: AuthenticatedRequest, res: Response) {
     res.status(201).json({ success: true, data: result });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "Failed to create user";
-    res.status(adminStatus(message)).json({ success: false, error: message });
+    const statusCode = (error as { statusCode?: number })?.statusCode || adminStatus(message);
+    res.status(statusCode).json({ success: false, error: message });
   }
 }
 

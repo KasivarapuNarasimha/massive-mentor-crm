@@ -12,10 +12,10 @@ export const AI_QUOTA_PLAN_ROWS: Array<{
   label: string;
   limitLabel: string;
 }> = [
+  { key: "free", label: "Free", limitLabel: "0 AI actions (Locked)" },
   { key: "starter", label: "Starter", limitLabel: "50 AI actions/day" },
-  { key: "professional", label: "Professional", limitLabel: "150 AI actions/day" },
-  { key: "business", label: "Business", limitLabel: "300 AI actions/day" },
-  { key: "enterprise", label: "Enterprise / White Label", limitLabel: "Custom / High Limit" },
+  { key: "professional", label: "Professional", limitLabel: "300 AI actions/day" },
+  { key: "enterprise", label: "Enterprise / White Label", limitLabel: "Custom / 5,000+ actions" },
 ];
 
 export type AiQuotaExhaustionInfo = {

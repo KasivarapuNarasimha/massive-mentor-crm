@@ -76,20 +76,25 @@ export function PlanProvider({ children }: { children: ReactNode }) {
       isLocked?: boolean;
     }) => {
       const p = a.plan ?? null;
-      const trial = !!a.isTrial;
-      setPlan(p);
+      const pLower = String(p || "").toLowerCase();
+      const isPaid = ["starter", "basic", "pro", "professional", "enterprise"].some((kw) =>
+        pLower.includes(kw)
+      );
+      const isFree = !isPaid;
+      const trial = isFree ? false : !!a.isTrial;
+      setPlan(isFree ? "free" : p);
       setIsTrial(trial);
-      setPlanStatus(a.planStatus ?? null);
-      setLicenseStatus(a.licenseStatus ?? null);
+      setPlanStatus(isFree ? "active" : (a.planStatus ?? null));
+      setLicenseStatus(isFree ? "active" : (a.licenseStatus ?? null));
       setTrialDaysRemaining(
-        !trial
-          ? null
-          : a.trialDaysRemaining == null
+        trial && !isFree
+          ? a.trialDaysRemaining == null
             ? null
             : Math.min(Math.max(0, a.trialDaysRemaining), 30)
+          : null
       );
-      setIsLocked(!!a.isLocked);
-      setTier(resolvePlanTier(p, trial));
+      setIsLocked(isFree ? false : !!a.isLocked);
+      setTier(resolvePlanTier(isFree ? "free" : p, trial));
     },
     []
   );
@@ -265,6 +270,7 @@ export function PlanProvider({ children }: { children: ReactNode }) {
         feature={lockFeature}
         featureLabel={lockFeature ? FEATURE_LABELS[lockFeature] : ""}
         requiredPlan={lockFeature ? requiredPlanName(lockFeature) : "Professional"}
+        currentPlan={tier}
         onClose={closeLock}
       />
     </PlanContext.Provider>

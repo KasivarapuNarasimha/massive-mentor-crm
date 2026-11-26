@@ -153,6 +153,8 @@ app.use(
       "X-Requested-With",
       "x-business-id",
       "X-Business-Id",
+      "X-Workspace-Id",
+      "X-Viewing-As",
       "x-mm-portal",
       "X-MM-Portal",
       "x-portal",
@@ -164,7 +166,7 @@ app.use(
       "Idempotency-Key",
       "idempotency-key",
     ],
-    exposedHeaders: ["Content-Disposition"],
+    exposedHeaders: ["Content-Disposition", "X-Workspace-Id", "X-Business-Id"],
     optionsSuccessStatus: 204,
     preflightContinue: false,
     maxAge: 86400,
@@ -278,9 +280,12 @@ import marketingRoutes from "./routes/marketing.routes.js";
 import crmRoutes from "./routes/crm.routes.js";
 import automationRoutes from "./routes/automation.routes.js";
 import integrationRoutes from "./routes/integration.routes.js";
+import integrationSubscriptionRoutes from "./routes/integration-subscription.routes.js";
 import teamRoutes from "./routes/team.routes.js";
+import teamChatRoutes from "./routes/team-chat.routes.js";
 import reportRoutes from "./routes/report.routes.js";
 import businessRoutes from "./routes/business.routes.js";
+import workspaceRoutes from "./routes/workspace.routes.js";
 import templateRoutes from "./routes/template.routes.js";
 import dashboardRoutes from "./routes/dashboard.routes.js";
 import portalRoutes from "./routes/portal.routes.js";
@@ -298,8 +303,13 @@ import securityRoutes from "./routes/security.routes.js";
 import mediaRoutes from "./routes/media.routes.js";
 import whatsappInboxRoutes from "./routes/whatsapp-inbox.routes.js";
 import customFieldsRoutes from "./routes/custom-fields.routes.js";
-import agentRoutes from "./routes/agent.routes.js";
 import voiceRoutes from "./routes/voice.routes.js";
+import v1Routes from "./routes/v1/index.js";
+import developerRoutes from "./routes/developer.routes.js";
+// V2.0: AI Workforce, Telephony, Commercial Quotation Engine
+import agentRoutes from "./routes/agent.routes.js";
+import { mountCommercialRoutes } from "./routes/commercial.routes.js";
+import telephonyRoutes from "./routes/telephony.routes.js";
 import { agentWorker } from "./services/agent-runtime/queue.js";
 import { seedIndustryTemplates } from "./services/template.service.js";
 import { startBackupScheduler, stopBackupScheduler } from "./services/backup.service.js";
@@ -307,8 +317,6 @@ import { apiGeneralLimiter } from "./middleware/rateLimiter.js";
 import { requireBillingAccess } from "./middleware/requireBillingAccess.js";
 import { ensureSubscriptionPlans } from "./services/subscription-plan.service.js";
 import { runDailyBillingJobs } from "./services/saas-billing.service.js";
-
-import { mountCommercialRoutes } from "./routes/commercial.routes.js";
 
 // General API abuse protection: verified Bearer tokens receive a user-scoped
 // bucket; unauthenticated or invalid-token traffic remains IP-scoped.
@@ -346,12 +354,16 @@ app.use("/api/crm", requireAuthMw, requireModuleFromPath, crmRoutes);
 app.use("/api/leads", requireAuthMw, requireModuleFromPath, leadsRoutes);
 app.use("/api/automations", requireAuthMw, requireModuleFromPath, automationRoutes);
 // Public WhatsApp webhook is registered earlier; authenticated integration routes below
+app.use("/api/integrations/subscriptions", integrationSubscriptionRoutes);
 app.use("/api/integrations", requireAuthMw, requireModuleFromPath, integrationRoutes);
 app.use("/api/teams", requireAuthMw, requireModuleFromPath, teamRoutes);
 // Team Chat owns an explicit, strictly validated business context on every request.
 app.use("/api/team-chat", teamChatRoutes);
+app.use("/api/communication/chat", teamChatRoutes);
 app.use("/api/reports", requireAuthMw, requireModuleFromPath, reportRoutes);
+app.use("/api/business", businessRoutes);
 app.use("/api/businesses", businessRoutes);
+app.use("/api/workspaces", workspaceRoutes);
 app.use("/api/templates", templateRoutes);
 /** Custom Fields engine — definitions in BusinessConfig; auth on router */
 app.use("/api/custom-fields", customFieldsRoutes);
@@ -371,7 +383,6 @@ app.use("/api/security", requireAuthMw, requireModuleFromPath, securityRoutes);
 import devicePushRoutes from "./routes/device-push.routes.js";
 app.use("/api/devices", devicePushRoutes);
 // Cloud Telephony Dialer (Smartflo & Multi-Provider)
-import telephonyRoutes from "./routes/telephony.routes.js";
 app.use("/api/telephony", telephonyRoutes);
 // Public media share links (token-gated, no session) — must mount before auth-wrapped /api/media
 import {
@@ -383,8 +394,13 @@ app.get("/api/media/public/:token", mediaPublicShareFile);
 app.post("/api/media/public/:token", mediaPublicShareFile);
 app.use("/api/media", requireAuthMw, requireModuleFromPath, mediaRoutes);
 app.use("/api/whatsapp", requireAuthMw, requireModuleFromPath, whatsappInboxRoutes);
-// Phase 2 Autonomous Agent Runtime
-app.use("/api/agents", agentRoutes);
+app.use("/api/developer", developerRoutes);
+
+// V2.0: AI Agents (auth + module permission gated, tenant-scoped)
+app.use("/api/agents", requireAuthMw, requireModuleFromPath, agentRoutes);
+
+// Public API & AI Automation Gateway (/v1)
+app.use("/v1", v1Routes);
 
 app.get("/api", (_req, res) => {
   res.json({
@@ -476,9 +492,9 @@ server = app.listen(PORT, () => {
 
   startBackupScheduler();
 
-  // Phase 2 Autonomous Agent Worker (recovery + polling)
-  agentWorker.start(2000).catch((err) => {
-    console.error("[agent-worker] start error:", err instanceof Error ? err.message : err);
+  // V2.0: Agent Worker — processes queued agent runs (non-blocking, 2s poll interval)
+  agentWorker.start(2000).catch((err: Error) => {
+    console.error("[agent-worker] Failed to start:", err.message);
   });
 
   // Daily SaaS billing job — multi-instance safe via Postgres advisory lock
@@ -501,6 +517,8 @@ server = app.listen(PORT, () => {
         renewals: result?.renewalReminders,
         scheduledPlansApplied: (result as unknown as { scheduledPlansApplied?: number })?.scheduledPlansApplied,
         scheduledPlansFailed: (result as unknown as { scheduledPlansFailed?: number })?.scheduledPlansFailed,
+        expiredIntegrations: (result as any)?.expiredIntegrationSubscriptions,
+        pastDueIntegrations: (result as any)?.pastDueIntegrationSubscriptions,
       });
       return result;
     });

@@ -110,6 +110,27 @@ export async function createProduct(
   const name = String(input.name || "").trim();
   if (!sku) throw new Error("SKU is required");
   if (!name) throw new Error("Product name is required");
+
+  // Plan product limit enforcement (Free: 25, Starter: 500, Professional: 10000)
+  if (businessId) {
+    const biz = await prisma.business.findUnique({
+      where: { id: businessId },
+      select: { plan: true },
+    });
+    const maxProducts =
+      biz?.plan === "free" ? 25 : biz?.plan === "starter" ? 500 : 10000;
+    const currentCount = await prisma.product.count({
+      where: { businessId },
+    });
+    if (currentCount >= maxProducts) {
+      const limitErr = new Error(
+        `Product limit reached (${currentCount}/${maxProducts} products) for your ${biz?.plan || "current"} plan. Upgrade to add more products.`
+      );
+      (limitErr as unknown as Record<string, unknown>).code = "PRODUCT_LIMIT_REACHED";
+      (limitErr as unknown as Record<string, unknown>).statusCode = 403;
+      throw limitErr;
+    }
+  }
   const type = input.type === "service" ? "service" : "goods";
   const trackInventory = type === "service" ? false : input.trackInventory !== false;
 

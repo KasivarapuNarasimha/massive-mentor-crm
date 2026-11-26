@@ -484,6 +484,12 @@ export async function saveAssignRule(
   };
 
   if (input.id) {
+    const existing = await prisma.whatsAppAssignRule.findFirst({
+      where: { id: input.id, businessId },
+    });
+    if (!existing) {
+      throw new Error("Assignment rule not found or not accessible");
+    }
     return prisma.whatsAppAssignRule.update({
       where: { id: input.id },
       data,
@@ -736,15 +742,23 @@ export async function sendCsatRequest(userId: string, conversationId: string) {
   const body =
     "How was your experience with us?\n\nPlease reply with a rating from 1 to 5 stars:\n⭐ = 1\n⭐⭐⭐⭐⭐ = 5\n\nThank you!";
 
+  const { isCustomerWindowOpen } = await import("./whatsapp.service.js");
+  if (!isCustomerWindowOpen(conv.lastInboundAt)) {
+    throw new Error(
+      "Cannot send CSAT survey: 24-hour customer service window is closed (more than 24 hours since last customer reply)."
+    );
+  }
+
   try {
     await sendWhatsAppCloudMessage({
       userId,
       to: conv.phone,
       body,
       contactId: conv.contactId || undefined,
+      lastInboundAt: conv.lastInboundAt,
     });
-  } catch {
-    // still mark as sent attempt for offline tracking
+  } catch (err) {
+    throw err;
   }
 
   await prisma.whatsAppConversation.update({
@@ -959,12 +973,27 @@ async function runBroadcastSend(userId: string, broadcastId: string) {
   let failed = 0;
   for (const item of broadcast.items) {
     try {
+      let itemLastInbound: Date | null | undefined = undefined;
+      if (!broadcast.templateName) {
+        const digits = item.phone.replace(/\D/g, "");
+        const last10 = digits.slice(-10);
+        const conv = await prisma.whatsAppConversation.findFirst({
+          where: {
+            businessId: broadcast.businessId,
+            OR: [{ phone: digits }, { phone: { endsWith: last10 } }],
+          },
+          select: { lastInboundAt: true },
+        });
+        itemLastInbound = conv?.lastInboundAt ?? null;
+      }
+
       const rec = await sendWhatsAppCloudMessage({
         userId,
         to: item.phone,
         body: broadcast.body,
         contactId: item.contactId || undefined,
         templateName: broadcast.templateName || undefined,
+        lastInboundAt: itemLastInbound,
       });
       await prisma.whatsAppBroadcastItem.update({
         where: { id: item.id },

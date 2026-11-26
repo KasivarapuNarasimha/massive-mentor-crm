@@ -11,9 +11,48 @@ export const MIN_USERS = 1;
 export const MAX_USERS = 500;
 
 export const PER_USER_MONTHLY_INR = {
+  free: 0,
   starter: 300,
   professional: 600,
 } as const;
+
+export const FREE_PLAN_LIMITS = {
+  tier: "free" as const,
+  maxUsers: 1,
+  maxLeads: 100,
+  maxContacts: 100,
+  maxPipelines: 1,
+  maxPipelineStages: 3,
+  maxTasksPerMonth: 50,
+  maxProducts: 25,
+  storageGb: 1,
+  aiCredits: 0,
+  priceInr: 0,
+};
+
+export const STARTER_PLAN_LIMITS = {
+  tier: "starter" as const,
+  maxUsers: 50,
+  maxLeads: 1000,
+  maxContacts: 1000,
+  maxPipelines: 3,
+  maxProducts: 500,
+  storageGb: 5,
+  pricePerUserInr: 300,
+  aiCreditsDaily: 50,
+};
+
+export const PROFESSIONAL_PLAN_LIMITS = {
+  tier: "professional" as const,
+  maxUsers: 500,
+  maxLeads: 10000,
+  maxContacts: Infinity,
+  maxPipelines: Infinity,
+  maxProducts: 10000,
+  storageGb: 25,
+  pricePerUserInr: 600,
+  aiCreditsDaily: 300,
+};
 
 /**
  * Flat prices sold before per-user pricing. Existing subscriptions renew at
@@ -28,7 +67,7 @@ export const LEGACY_PLAN_PRICE_INR: Record<string, number> = {
   enterprise_annual: 0,
 };
 
-export type SaasTier = "starter" | "professional" | "enterprise";
+export type SaasTier = "free" | "starter" | "professional" | "enterprise";
 export type SaasCycle = "monthly" | "annual";
 export type SaasCheckoutPurpose = "checkout" | "upgrade" | "downgrade" | "renewal" | "retry";
 
@@ -68,17 +107,19 @@ export function roundInr(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
-export function defaultUserCount(tier: "starter" | "professional"): number {
+export function defaultUserCount(tier: SaasTier): number {
+  if (tier === "free") return 1;
   return tier === "professional" ? 10 : 3;
 }
 
 export function parsePlanCode(code: string): { tier: SaasTier; billingCycle: SaasCycle } | null {
-  const match = /^(starter|professional|enterprise)_(monthly|annual)$/.exec(code);
+  const match = /^(free|starter|professional|enterprise)_(monthly|annual)$/.exec(code);
   if (!match) return null;
   return { tier: match[1] as SaasTier, billingCycle: match[2] as SaasCycle };
 }
 
-export function perUserUnit(tier: "starter" | "professional", cycle: SaasCycle): number {
+export function perUserUnit(tier: SaasTier, cycle: SaasCycle): number {
+  if (tier === "free" || tier === "enterprise") return 0;
   const monthly = PER_USER_MONTHLY_INR[tier];
   return cycle === "annual" ? monthly * ANNUAL_MONTHS : monthly;
 }
@@ -171,19 +212,17 @@ export function quoteSaasCharge(input: {
   let subscriptionBase: number;
   let setupFee = 0;
 
-  if (input.purpose === "renewal" || input.purpose === "upgrade" || input.purpose === "downgrade") {
+  if (input.purpose === "renewal") {
     const hasStoredBase =
       perUserContract ||
       finiteNumber(contract?.basePrice) != null ||
       finiteNumber(contract?.subscriptionBase) != null;
-    if (!hasStoredBase && !input.existingPaidSubscription && input.purpose === "renewal") {
+    if (!hasStoredBase && !input.existingPaidSubscription) {
       throw new Error("Renewal requires an existing subscription");
     }
     if (perUserContract) {
       userCount = assertUserCount(
-        input.purpose === "renewal"
-          ? (contract?.userCount ?? input.userCount ?? defaultUserCount(parsed.tier))
-          : (input.userCount ?? contract?.userCount ?? defaultUserCount(parsed.tier))
+        contract?.userCount ?? input.userCount ?? defaultUserCount(parsed.tier)
       );
       unitPrice = perUserUnit(parsed.tier, parsed.billingCycle);
       subscriptionBase = roundInr(userCount * unitPrice);
@@ -193,6 +232,13 @@ export function quoteSaasCharge(input: {
       unitPrice = subscriptionBase;
       pricingVersion = "legacy";
     }
+    setupFee = 0;
+  } else if (input.purpose === "upgrade" || input.purpose === "downgrade") {
+    userCount = assertUserCount(
+      input.userCount ?? contract?.userCount ?? defaultUserCount(parsed.tier)
+    );
+    unitPrice = perUserUnit(parsed.tier, parsed.billingCycle);
+    subscriptionBase = roundInr(userCount * unitPrice);
     setupFee = 0;
   } else {
     userCount = assertUserCount(input.userCount ?? defaultUserCount(parsed.tier));

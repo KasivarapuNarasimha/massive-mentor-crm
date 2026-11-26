@@ -82,15 +82,10 @@ export async function middleware(request: NextRequest) {
     if (pathname.startsWith("/admin") || pathname.startsWith("/demo")) {
       return NextResponse.redirect(new URL("/login", request.url));
     }
-    if (pathname === "/") {
-      return NextResponse.redirect(new URL("/login", request.url));
-    }
   }
 
-  // Localhost root → customer landing
-  if (!hostPortal && pathname === "/") {
-    return NextResponse.redirect(new URL("/login", request.url));
-  }
+  // Localhost root → allow customer landing page (provides Login, Register, Continue with Google)
+
 
   const res = NextResponse.next({
     request: { headers: requestHeaders },

@@ -1038,6 +1038,8 @@ export async function sendMediaViaWhatsApp(
     assetIds: string[];
     caption?: string;
     kitId?: string;
+    templateName?: string;
+    templateParams?: string[];
   }
 ) {
   if (!(await canSendMedia(userId))) throw new Error("Not allowed to send media");
@@ -1168,6 +1170,11 @@ export async function sendMediaViaWhatsApp(
     logId?: string;
   }> = [];
 
+  const conv = await prisma.whatsAppConversation.findFirst({
+    where: { businessId, phone },
+    select: { lastInboundAt: true },
+  });
+
   for (let i = 0; i < ordered.length; i++) {
     const asset = ordered[i]!;
     // Caption only on first file if multi-send (WhatsApp UX)
@@ -1207,6 +1214,9 @@ export async function sendMediaViaWhatsApp(
         caption,
         contactId: contactRow.id,
         mediaType: waMediaType(asset.kind, asset.mimeType),
+        templateName: opts.templateName,
+        templateParams: opts.templateParams,
+        lastInboundAt: conv?.lastInboundAt,
       });
       await prisma.mediaSendLog.update({
         where: { id: log.id },

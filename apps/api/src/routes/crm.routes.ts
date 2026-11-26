@@ -64,8 +64,12 @@ import {
   listLeadAssignmentsHandler,
   getLeadAssignmentHandler,
   moveLeadAssignmentHandler,
+  getContactWhatsAppConsentHandler,
+  recordContactWhatsAppConsentHandler,
+  recordContactWhatsAppOptOutHandler,
 } from "../controllers/crm.controller.js";
 import { requireAuth, requireRole } from "../middleware/auth.js";
+import { resolveWorkspaceContext } from "../middleware/workspace-context.js";
 import { requireAiQuota } from "../middleware/aiQuota.js";
 
 const router: Router = Router();
@@ -94,6 +98,9 @@ router.post("/contacts", requireAuth, createContactHandler);
 router.get("/contacts/:id/history", requireAuth, contactHistoryHandler);
 router.get("/contacts/:id", requireAuth, getContact);
 router.put("/contacts/:id", requireAuth, updateContactHandler);
+router.get("/contacts/:id/whatsapp-consent", requireAuth, getContactWhatsAppConsentHandler);
+router.post("/contacts/:id/whatsapp-consent", requireAuth, recordContactWhatsAppConsentHandler);
+router.post("/contacts/:id/whatsapp-consent/opt-out", requireAuth, recordContactWhatsAppOptOutHandler);
 router.delete(
   "/contacts/:id",
   requireAuth,
@@ -157,12 +164,13 @@ router.delete(
 // =====================
 // Documents
 // =====================
-router.get("/documents", requireAuth, listDocuments);
-router.post("/documents", requireAuth, createDocumentHandler);
-router.put("/documents/:id", requireAuth, updateDocumentHandler);
+router.get("/documents", requireAuth, resolveWorkspaceContext, listDocuments);
+router.post("/documents", requireAuth, resolveWorkspaceContext, createDocumentHandler);
+router.put("/documents/:id", requireAuth, resolveWorkspaceContext, updateDocumentHandler);
 router.delete(
   "/documents/:id",
   requireAuth,
+  resolveWorkspaceContext,
   requireRole(["manager", "admin", "business_admin", "ceo", "owner", "sales_manager", "sales_executive"]),
   deleteDocumentHandler
 );

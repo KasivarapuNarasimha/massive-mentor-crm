@@ -64,8 +64,8 @@ export function BudgetSettingsModal({
       } else {
         setErrorMsg(res.error || "Failed to update workspace budget policy.");
       }
-    } catch (err: any) {
-      setErrorMsg(err.message || "Failed to update workspace budget policy.");
+    } catch (err: unknown) {
+      setErrorMsg((err instanceof Error ? err.message : undefined) || "Failed to update workspace budget policy.");
     } finally {
       setSubmitting(false);
     }

@@ -973,8 +973,6 @@ async function importContactRows(
     source: string | null;
     description: string | null;
     customFields: object;
-    /** Only set on genuine creates — never on matched updates */
-    importBatchId?: string | null;
     _rowNum: number;
     _existingId?: string;
   };
@@ -1133,31 +1131,49 @@ async function importContactRows(
     }
   }
 
-  // One ImportBatch per import run (when tenant is known). Only NEW creates get stamped.
-  let importBatchId: string | null = null;
-  if (businessId) {
-    try {
-      const batch = await prisma.importBatch.create({
-        data: {
-          businessId,
-          actorUserId: userId,
-          filename: filename || null,
-          createdCount: 0,
-          updatedCount: updated,
-        },
-        select: { id: true },
+  // Free plan lead quota enforcement on CSV/file import (max 500 leads)
+  if (businessId && toCreate.length > 0) {
+    const biz = await prisma.business.findUnique({
+      where: { id: businessId },
+      select: { plan: true },
+    });
+    if (biz?.plan === "free") {
+      const FREE_LEAD_LIMIT = 100;
+      const currentLeads = await prisma.contact.count({
+        where: { businessId, type: "lead" },
       });
-      importBatchId = batch.id;
-    } catch (e) {
-      console.warn(
-        "[import] ImportBatch create skipped:",
-        e instanceof Error ? e.message : e
-      );
-    }
-  }
-  if (importBatchId) {
-    for (const row of toCreate) {
-      row.importBatchId = importBatchId;
+      const remainingQuota = Math.max(0, FREE_LEAD_LIMIT - currentLeads);
+      if (remainingQuota <= 0) {
+        for (let k = 0; k < toCreate.length; k++) {
+          failed++;
+          pushError(
+            errors,
+            createRowNums[k] ?? k + 2,
+            `Free plan limit reached (${currentLeads}/${FREE_LEAD_LIMIT} leads). Upgrade to Starter or Professional to import more leads.`,
+            {
+              column: "Plan Limit",
+              suggestedFix: "Upgrade your workspace plan to import more leads.",
+            }
+          );
+        }
+        toCreate.length = 0;
+        createRowNums.length = 0;
+      } else if (toCreate.length > remainingQuota) {
+        const overflow = toCreate.splice(remainingQuota);
+        const overflowRows = createRowNums.splice(remainingQuota);
+        for (let k = 0; k < overflow.length; k++) {
+          failed++;
+          pushError(
+            errors,
+            overflowRows[k] ?? k + 2,
+            `Free plan limit reached (max 100 leads). Row skipped because it exceeds your available quota of ${remainingQuota} leads.`,
+            {
+              column: "Plan Limit",
+              suggestedFix: "Upgrade your workspace plan to increase lead capacity.",
+            }
+          );
+        }
+      }
     }
   }
 
@@ -1180,7 +1196,6 @@ async function importContactRows(
           source: d.source,
           description: d.description,
           customFields: d.customFields,
-          ...(d.importBatchId ? { importBatchId: d.importBatchId } : {}),
         })),
         skipDuplicates: true,
       });
@@ -1213,15 +1228,6 @@ async function importContactRows(
         }
       }
     }
-  }
-
-  if (importBatchId) {
-    await prisma.importBatch
-      .update({
-        where: { id: importBatchId },
-        data: { createdCount: imported, updatedCount: updated },
-      })
-      .catch(() => undefined);
   }
 
   const errorLines = errors.slice(0, 50).map(formatRowError);

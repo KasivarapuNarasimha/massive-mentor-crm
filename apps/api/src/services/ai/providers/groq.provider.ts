@@ -109,7 +109,7 @@ export class GroqProvider implements AIProvider {
           { role: 'user' as const, content: userContent },
         ],
         temperature: options.temperature ?? 0.7,
-        max_tokens: options.maxTokens ?? 1500,
+        max_tokens: options.maxTokens ?? 2500,
         response_format: { type: 'json_object' },
       });
 

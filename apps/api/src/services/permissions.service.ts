@@ -3,10 +3,7 @@
  * Super Admin assigns modules per BusinessMember; portals/menus/API enforce them.
  */
 import { prisma } from "../lib/prisma.js";
-import { Prisma } from "@prisma/client";
 import { getUserBusinessId } from "./field-engine.service.js";
-import { getStrictRequestContext } from "./strict-request-context.service.js";
-import type { LeadWriteContext } from "./tenant-scope.service.js";
 
 export type MemberPermissionsJson = {
   modules?: string[];
@@ -34,10 +31,10 @@ export const INTERIORS_DEFAULT_MODULES: string[] = [
   "meetings",
   "finance",
   "team",
-  "team_chat",
   "marketing",
   "whatsapp",
   "dialer",
+  "quotations",
   "reports",
   "mentor",
   "media",
@@ -91,18 +88,35 @@ export const MODULE_CATALOG: Array<{
     sortOrder: 10,
   },
   {
+    key: "team_chat",
+    label: "Team Chat",
+    description: "Internal team communication, direct messages, and channels",
+    routePrefix: "/dashboard/communication/chat",
+    apiPrefixes: ["/api/team-chat", "/api/communication/chat"],
+    category: "crm",
+    sortOrder: 105,
+  },
+  {
     key: "dialer",
     label: "Cloud Telephony Dialer",
     description: "Cloud telephony dialer, call logs, recording playback, and analytics",
     routePrefix: "/dashboard/dialer",
     apiPrefixes: ["/api/telephony"],
     category: "crm",
-    sortOrder: 105,
+    sortOrder: 106,
   },
-
+  {
+    key: "quotations",
+    label: "Commercial Quotations",
+    description: "Commercial quotation builder, approvals, and customer portal",
+    routePrefix: "/dashboard/quotations",
+    apiPrefixes: ["/api/quotations", "/api/commercial"],
+    category: "crm",
+    sortOrder: 45,
+  },
   { key: "reports", label: "Reports", routePrefix: "/dashboard/reports", apiPrefixes: ["/api/reports"], category: "insights", sortOrder: 10 },
   { key: "ai_sales", label: "AI Sales", routePrefix: "/dashboard/ai-sales", apiPrefixes: ["/api/crm/ai", "/api/ai"], category: "ai", sortOrder: 11 },
-  { key: "mentor", label: "AI Mentor", routePrefix: "/dashboard/mentor", apiPrefixes: ["/api/mentor", "/api/ai"], category: "ai", sortOrder: 12 },
+  { key: "mentor", label: "AI Mentor", routePrefix: "/dashboard/mentor", apiPrefixes: ["/api/mentor", "/api/ai", "/api/agents"], category: "ai", sortOrder: 12 },
   { key: "marketing", label: "Market AI", routePrefix: "/dashboard/marketing", apiPrefixes: ["/api/marketing"], category: "ai", sortOrder: 13 },
   { key: "swot", label: "SWOT Analysis", routePrefix: "/dashboard/swot", apiPrefixes: ["/api/swot"], category: "strategy", sortOrder: 14 },
   { key: "roadmap", label: "Growth Roadmap", routePrefix: "/dashboard/roadmap", apiPrefixes: ["/api/roadmap"], category: "strategy", sortOrder: 15 },
@@ -166,7 +180,6 @@ export const MODULE_CATALOG: Array<{
   { key: "approvals", label: "Approvals", routePrefix: "/dashboard/approvals", apiPrefixes: ["/api/approvals"], category: "ops", sortOrder: 23 },
   { key: "activity", label: "Activity", routePrefix: "/dashboard/activity", apiPrefixes: ["/api/automations"], category: "ops", sortOrder: 24 },
   { key: "team", label: "Team Management", routePrefix: "/dashboard/team", apiPrefixes: ["/api/teams", "/api/business-users"], category: "admin", sortOrder: 30 },
-  { key: "team_chat", label: "Team Chat", routePrefix: "/dashboard/team-chat", apiPrefixes: ["/api/team-chat"], category: "crm", sortOrder: 29 },
   { key: "billing", label: "Billing", routePrefix: "/dashboard/billing", apiPrefixes: ["/api/billing"], category: "admin", sortOrder: 31 },
   { key: "settings", label: "Settings", routePrefix: "/dashboard/security", apiPrefixes: ["/api/security"], category: "admin", sortOrder: 32 },
   { key: "backups", label: "Backups", routePrefix: "/dashboard/backups", apiPrefixes: ["/api/backups"], category: "admin", sortOrder: 33 },
@@ -198,7 +211,7 @@ export const ROLE_TEMPLATE_DEFAULTS: Array<{
     label: "Sales Manager",
     sortOrder: 3,
     modules: [
-      "dashboard", "leads", "clients", "deals", "tasks", "meetings", "notes", "documents", "media", "whatsapp", "dialer",
+      "dashboard", "leads", "clients", "deals", "quotations", "tasks", "meetings", "notes", "documents", "media", "whatsapp", "dialer",
       "reports", "ai_sales", "mentor", "field_sales", "activity", "team", "team_chat", "profile", "appearance",
     ],
   },
@@ -207,7 +220,7 @@ export const ROLE_TEMPLATE_DEFAULTS: Array<{
     label: "Sales Executive",
     sortOrder: 4,
     modules: [
-      "dashboard", "leads", "clients", "deals", "tasks", "meetings", "notes", "media", "whatsapp", "dialer",
+      "dashboard", "leads", "clients", "deals", "quotations", "tasks", "meetings", "notes", "documents", "media", "whatsapp", "dialer",
       "ai_sales", "mentor", "field_sales", "activity", "team_chat", "profile", "appearance",
     ],
   },
@@ -216,7 +229,7 @@ export const ROLE_TEMPLATE_DEFAULTS: Array<{
     label: "Marketing",
     sortOrder: 5,
     modules: [
-      "dashboard", "leads", "clients", "marketing", "reports", "mentor", "activity", "team_chat", "profile", "appearance",
+      "dashboard", "leads", "clients", "marketing", "reports", "mentor", "activity", "profile", "appearance",
     ],
   },
   {
@@ -225,7 +238,7 @@ export const ROLE_TEMPLATE_DEFAULTS: Array<{
     sortOrder: 6,
     modules: [
       "dashboard", "clients", "deals", "erp", "erp_products", "erp_inventory", "erp_vendors", "erp_purchases",
-      "erp_sales", "finance", "reports", "approvals", "activity", "team_chat", "profile", "appearance",
+      "erp_sales", "finance", "reports", "approvals", "activity", "profile", "appearance",
     ],
   },
   {
@@ -233,7 +246,7 @@ export const ROLE_TEMPLATE_DEFAULTS: Array<{
     label: "Support",
     sortOrder: 7,
     modules: [
-      "dashboard", "clients", "tasks", "meetings", "notes", "mentor", "activity", "team_chat", "profile", "appearance",
+      "dashboard", "clients", "tasks", "meetings", "notes", "mentor", "activity", "profile", "appearance",
     ],
   },
 ];
@@ -431,24 +444,18 @@ export function modulesForTemplate(roleKey: string): string[] {
  */
 export async function getMemberModuleKeys(
   userId: string,
-  businessId?: string | null,
-  strictContext: Readonly<LeadWriteContext> | undefined = getStrictRequestContext(userId)
+  businessId?: string | null
 ): Promise<string[]> {
-  if (strictContext && (strictContext.userId !== userId ||
-      (businessId && businessId !== strictContext.businessId))) {
-    throw new Error("Strict workspace mismatch");
-  }
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { platformRole: true, role: true, isDisabled: true },
+    select: { platformRole: true, role: true },
   });
-  if (strictContext && (!user || user.isDisabled)) throw new Error("Active workspace membership required");
   if (!user) return alwaysOnModules();
-  if (!strictContext && user.platformRole === "super_admin") {
+  if (user.platformRole === "super_admin") {
     return MODULE_CATALOG.map((m) => m.key);
   }
 
-  const bid = strictContext ? strictContext.businessId : businessId || (await getUserBusinessId(userId));
+  const bid = businessId || (await getUserBusinessId(userId));
   if (!bid) return alwaysOnModules();
 
   const [member, biz] = await Promise.all([
@@ -457,44 +464,25 @@ export async function getMemberModuleKeys(
     }),
     prisma.business.findUnique({
       where: { id: bid },
-      select: { settings: true, status: true },
+      select: { settings: true },
     }),
   ]);
-  if (strictContext && (!member || !member.role || biz?.status !== "active")) {
-    throw new Error("Active workspace membership required");
-  }
-  const role = strictContext ? member!.role.trim().toLowerCase() : member?.role || user.role || "sales_executive";
+  const role = member?.role || user.role || "sales_executive";
   const parsed = parseMemberPermissions(member?.permissions);
   const memberCustomized = !!parsed.customized;
   const businessAccess = parseBusinessModuleAccess(biz?.settings);
   const businessCustomized = !!businessAccess?.customized;
-  const isAdminRole = ["owner", "admin", "ceo", "business_admin"].includes(role);
 
   let keys: string[];
-  if (memberCustomized && Array.isArray(parsed.modules) && parsed.modules.length > 0) {
+  if (Array.isArray(parsed.modules) && parsed.modules.length > 0) {
     keys = Array.from(new Set([...parsed.modules, ...alwaysOnModules()]));
-  } else if (isAdminRole) {
-    // Business Admin and tenant executives get full template for their role
+  } else if (["owner", "admin", "ceo", "business_admin"].includes(role)) {
+    // Legacy: owner/admin/ceo without modules JSON → full template for role
     keys = modulesForTemplate(
       role === "owner" || role === "admin" ? "business_admin" : role
     );
-  } else if (Array.isArray(parsed.modules) && parsed.modules.length > 0) {
-    keys = Array.from(new Set([...parsed.modules, ...alwaysOnModules()]));
   } else {
     keys = modulesForTemplate(role);
-  }
-
-  // Ensure Business Admin has full company-level Dialer, Team Chat, and Quotations access
-  if (isAdminRole) {
-    if (!keys.includes("dialer") && (!businessCustomized || (businessAccess && businessAccess.enabled.includes("dialer")))) {
-      keys.push("dialer");
-    }
-    if (!keys.includes("team_chat") && (!businessCustomized || (businessAccess && businessAccess.enabled.includes("team_chat")))) {
-      keys.push("team_chat");
-    }
-    if (!keys.includes("quotations") && (!businessCustomized || (businessAccess && businessAccess.enabled.includes("quotations")))) {
-      keys.push("quotations");
-    }
   }
 
   // Convenience auto-grants for sales CRM — never defeat an explicit Super Admin OFF
@@ -551,6 +539,7 @@ export function moduleKeyForRoute(pathname: string): string | null {
   if (path.startsWith("/dashboard/settings/appearance")) return "appearance";
   if (path === "/dashboard/profile" || path.startsWith("/dashboard/profile/")) return "profile";
   if (path === "/dashboard" || path === "/dashboard/") return "dashboard";
+  if (path === "/dashboard/team-chat" || path.startsWith("/dashboard/team-chat/")) return "team_chat";
 
   let best: { key: string; len: number } | null = null;
   for (const m of MODULE_CATALOG) {
@@ -632,16 +621,11 @@ export async function setMemberModules(input: {
   const modules = Array.from(
     new Set([
       ...input.modules.filter((k) => validKeys.has(k)),
-      // Dedicated commercial modules are administered only by the strict service.
-      ...(Array.isArray((member.permissions as { modules?: unknown } | null)?.modules) &&
-          ((member.permissions as { modules: unknown[] }).modules).includes("quotations") ? ["quotations"] : []),
       ...alwaysOnModules(),
     ])
   );
 
   const permissions: MemberPermissionsJson = {
-    ...(member.permissions && typeof member.permissions === "object" && !Array.isArray(member.permissions)
-      ? member.permissions : {}),
     modules,
     template: input.template || input.role || member.role,
     customized: input.customized !== false,
@@ -650,27 +634,18 @@ export async function setMemberModules(input: {
   const data: { permissions: object; role?: string } = {
     permissions: permissions as object,
   };
-  if (input.role) data.role = input.role;
-
-  const updated = await prisma.businessMember.update({
-    where: {
-      id: member.id,
-      updatedAt: member.updatedAt,
-      // Preserve grants without overwriting a competing same-millisecond update.
-      ...(member.permissions === null
-        ? { OR: [{ permissions: { equals: Prisma.DbNull } }, { permissions: { equals: Prisma.JsonNull } }] }
-        : { permissions: { equals: member.permissions as Prisma.InputJsonValue } }),
-    },
-    data,
-  });
-
-  // A stale permission edit must fail before legacy global-role synchronization.
   if (input.role) {
+    data.role = input.role;
     await prisma.user.update({
       where: { id: input.userId },
       data: { role: input.role },
     }).catch(() => undefined);
   }
+
+  const updated = await prisma.businessMember.update({
+    where: { id: member.id },
+    data,
+  });
 
   const { recordAudit } = await import("./audit.service.js");
   await recordAudit({

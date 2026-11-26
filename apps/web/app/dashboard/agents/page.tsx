@@ -81,7 +81,7 @@ export default function WorkforceCommandCenterPage() {
         if (approvalsRes.success && approvalsRes.data?.approvals) {
           setApprovals(approvalsRes.data.approvals);
         }
-      } catch (err: any) {
+      } catch (err: unknown) {
         console.error("Failed to load workforce command center data:", err);
       } finally {
         setLoading(false);
@@ -198,8 +198,8 @@ export default function WorkforceCommandCenterPage() {
       } else {
         toast.error(res.error || "Failed to toggle emergency stop.");
       }
-    } catch (err: any) {
-      toast.error(err.message || "Failed to communicate with emergency stop service.");
+    } catch (err: unknown) {
+      toast.error((err instanceof Error ? err.message : undefined) || "Failed to communicate with emergency stop service.");
     } finally {
       setEmergencyLoading(false);
     }

@@ -79,13 +79,21 @@ export type CrmScope = {
  * (same businessId as getUserBusinessId), not the oldest membership row.
  * Falls back to any membership / user.role for single-business and legacy users.
  */
-export async function resolveActorRole(userId: string): Promise<string> {
-  if (getStrictRequestContext(userId)) return (await resolveLeadWriteContext(userId)).role;
+export async function resolveActorRole(userId: string, explicitBusinessId?: string): Promise<string> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: { role: true, platformRole: true },
   });
   if (user?.platformRole === "super_admin") return "super_admin";
+
+  // Prefer role on explicit workspace if provided (multi-business safe)
+  if (explicitBusinessId) {
+    const mem = await prisma.businessMember.findFirst({
+      where: { userId, businessId: explicitBusinessId, business: { status: "active" } },
+      select: { role: true },
+    });
+    if (mem?.role) return mem.role;
+  }
 
   // Prefer role on the active workspace (multi-business safe)
   const activeBusinessId = await getUserBusinessId(userId);
@@ -181,21 +189,14 @@ export async function getManagedTeamUserIds(
   return [...ids];
 }
 
-function contactVisibilityWhere(
-  visibleUserIds: string[],
-  opts?: { includeUnassigned?: boolean }
-): Record<string, unknown> {
-  const or: Record<string, unknown>[] = [
-    { userId: { in: visibleUserIds } },
-    { assignedTo: { in: visibleUserIds } },
-  ];
-  // Managers with a team still need the workspace unassigned pool.
-  if (opts?.includeUnassigned) {
-    or.push({ assignedTo: null });
-  }
-  return { OR: or };
+function contactVisibilityWhere(visibleUserIds: string[]): Record<string, unknown> {
+  return {
+    OR: [
+      { userId: { in: visibleUserIds } },
+      { assignedTo: { in: visibleUserIds } },
+    ],
+  };
 }
-
 
 /**
  * Multi-tenant + role data isolation for **Contact** (Lead/Client).
@@ -208,12 +209,10 @@ function contactVisibilityWhere(
  * ⚠️ Do NOT use this where clause on Deal / Task / Meeting / Document —
  * those models have no `assignedTo` field. Use `buildOwnedEntityScope` instead.
  */
-export async function buildCrmScope(userId: string, context?: LeadWriteContext): Promise<CrmScope> {
-  if (!context && getStrictRequestContext(userId)) context = await resolveLeadWriteContext(userId);
-  if (context && context.userId !== userId) throw new Error("Workspace actor mismatch");
-  const businessId = context ? context.businessId : await getUserBusinessId(userId);
-  const role = context ? context.role : await resolveActorRole(userId);
-  const tenant = context ? { businessId: context.businessId } : tenantWhereClause(userId, businessId);
+export async function buildCrmScope(userId: string): Promise<CrmScope> {
+  const businessId = await getUserBusinessId(userId);
+  const role = await resolveActorRole(userId);
+  const tenant = tenantWhereClause(userId, businessId);
 
   // Super admin platform ops may still be bound to a customer business via membership
   if (role === "super_admin" && !businessId) {
@@ -229,11 +228,8 @@ export async function buildCrmScope(userId: string, context?: LeadWriteContext):
 
   // Sales Manager / manager — team-scoped (NOT full business).
   // Must run BEFORE any role.includes("admin") checks.
-  // No Team hierarchy → only own created/assigned leads (same as single-member team).
-  // Never fall back to business-wide — that exposed other assignees' leads.
   if (TEAM_SCOPED_ROLES.has(role)) {
     const visibleUserIds = await getManagedTeamUserIds(userId, businessId);
-    const hasTeamHierarchy = visibleUserIds.length > 1;
     return {
       businessId,
       role,
@@ -241,27 +237,22 @@ export async function buildCrmScope(userId: string, context?: LeadWriteContext):
       ownDataOnly: true,
       visibleUserIds,
       where: {
-        AND: [
-          tenant,
-          contactVisibilityWhere(visibleUserIds, {
-            // Unassigned pool only when a real team exists (managers triage inbox)
-            includeUnassigned: hasTeamHierarchy,
-          }),
-        ],
+        AND: [tenant, contactVisibilityWhere(visibleUserIds)],
       },
     };
   }
 
-  // Sales Executive / support executive — ONLY leads currently assigned to them.
+  // Sales Executive / support executive — self only
   if (OWN_DATA_ONLY_ROLES.has(role)) {
+    const visibleUserIds = [userId];
     return {
       businessId,
       role,
       userId,
       ownDataOnly: true,
-      visibleUserIds: [userId],
+      visibleUserIds,
       where: {
-        AND: [tenant, { assignedTo: userId }],
+        AND: [tenant, contactVisibilityWhere(visibleUserIds)],
       },
     };
   }
@@ -292,7 +283,7 @@ export async function buildCrmScope(userId: string, context?: LeadWriteContext):
     ownDataOnly: true,
     visibleUserIds,
     where: {
-      AND: [tenant, { assignedTo: userId }],
+      AND: [tenant, contactVisibilityWhere(visibleUserIds)],
     },
   };
 }
