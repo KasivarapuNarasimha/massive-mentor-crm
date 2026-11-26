@@ -1732,7 +1732,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                 M
               </span>
               <span className="sm:hidden text-primary font-bold">MM</span>
-              <span className="hidden sm:inline">Massive Mentor</span>
+              <span className="hidden lg:inline">Massive Mentor</span>
             </Link>
             {roleBadgeLabel ? (
               <div
@@ -1786,7 +1786,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
             )}
           </div>
 
-          <div className="relative flex items-center gap-1.5 sm:gap-2" ref={userMenuRef}>
+          <div className="relative flex items-center gap-1.5 sm:gap-2 shrink-0" ref={userMenuRef}>
             {/* System status — reuses cached health probe (no extra requests) */}
             <SystemStatusIndicator />
 
@@ -1975,7 +1975,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
               <div className="w-7 h-7 rounded-full bg-muted flex items-center justify-center text-xs font-medium text-foreground ring-1 ring-border">
                 {(user?.name || user?.email || "U")[0].toUpperCase()}
               </div>
-              <div className="hidden md:block text-[13px] text-muted-foreground max-w-[120px] truncate">
+              <div className="hidden lg:block text-[13px] text-muted-foreground max-w-[120px] truncate">
                 {user?.name || user?.email}
               </div>
             </button>

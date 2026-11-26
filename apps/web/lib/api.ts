@@ -392,6 +392,11 @@ class ApiClient {
       headers,
       token,
       timeoutMs,
+    }).then((res) => {
+      if (method !== "GET" && res.success) {
+        this.getRecent.clear();
+      }
+      return res;
     });
   }
 

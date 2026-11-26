@@ -32,7 +32,7 @@ export function DynamicForm({
   const visible = formFields(fields);
 
   return (
-    <form id={formId} onSubmit={onSubmit} className="adaptive-form">
+    <form id={formId} onSubmit={onSubmit} noValidate className="adaptive-form">
       <FormGrid>
         {visible.map((field) => {
           const fullWidth = isFormFieldFullWidth({ key: field.key, type: field.type });

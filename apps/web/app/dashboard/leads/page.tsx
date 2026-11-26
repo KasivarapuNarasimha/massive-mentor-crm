@@ -1024,11 +1024,15 @@ export default function LeadsPage() {
   /** Sales Manager: edit only. Sales Executive: no delete unless elevated role. */
   const canBulkDelete = ["ceo", "owner", "business_admin", "admin", "super_admin"].includes(roleKey);
 
+  const [formError, setFormError] = useState<string | null>(null);
+
   const handleFormChange = (key: string, value: unknown) => {
+    if (formError) setFormError(null);
     setFormValues((prev) => ({ ...prev, [key]: value }));
   };
 
   const openCreate = () => {
+    setFormError(null);
     setEditingLead(null);
     setFormValues(
       contactToFormValues(fieldDefs, {
@@ -1041,6 +1045,7 @@ export default function LeadsPage() {
   };
 
   const openEdit = (lead: Contact) => {
+    setFormError(null);
     setEditingLead(lead);
     setFormValues(contactToFormValues(fieldDefs, lead as Record<string, unknown>));
     // Prefer userId match; legacy free-text names map if possible
@@ -1058,6 +1063,7 @@ export default function LeadsPage() {
   };
 
   const closeModal = () => {
+    setFormError(null);
     setShowModal(false);
     setEditingLead(null);
     setFormAssigneeId("");
@@ -1071,9 +1077,11 @@ export default function LeadsPage() {
 
     const payload = buildContactPayload(fieldDefs, formValues, "lead");
     if (!payload.name || !String(payload.name).trim()) {
+      setFormError("Name is required");
       toast.error("Name is required");
       return;
     }
+    setFormError(null);
     // Always store userId (or null), never free-text name/email
     payload.assignedTo = formAssigneeId.trim() || null;
 
@@ -1125,11 +1133,17 @@ export default function LeadsPage() {
             } as Contact);
           applyLeadUpdateInPlace(contact);
         } else {
-          // New leads: keep existing create ordering (appears in default list sort on reload).
-          await loadLeads();
+          const created = (apiResponse.data as { contact?: Contact } | undefined)?.contact;
+          if (created) {
+            setLeads((prev) => [created, ...prev.filter((c) => c.id !== created.id)]);
+            setServerTotal((t) => (typeof t === "number" ? t + 1 : 1));
+          }
+          await loadLeads({ page: 1, silent: true });
         }
       } else {
-        toast.error(friendlyError(apiResponse.error, "Could not save lead. Please try again."));
+        const errText = friendlyError(apiResponse.error, "Could not save lead. Please try again.");
+        setFormError(errText);
+        toast.error(errText);
       }
     } finally {
       submitLockRef.current = false;
@@ -1151,7 +1165,9 @@ export default function LeadsPage() {
         next.delete(id);
         return next;
       });
-      await loadLeads();
+      setLeads((prev) => prev.filter((c) => c.id !== id));
+      setServerTotal((t) => Math.max(0, (t ?? 1) - 1));
+      await loadLeads({ silent: true });
     } else {
       toast.error(response.error || "Failed to delete");
     }
@@ -2637,7 +2653,7 @@ export default function LeadsPage() {
                         >
                           Edit
                         </button>
-                        {(role === "manager" || role === "admin") && (
+                        {(canBulkDelete || roleKey === "manager") && (
                           <button
                             type="button"
                             onClick={() => handleDelete(lead.id, lead.name)}
@@ -2697,7 +2713,7 @@ export default function LeadsPage() {
 
       {/* Create/Edit Modal — landscape desktop / scrollable body + sticky footer on mobile */}
       {showModal && (
-        <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center sm:p-4 bg-black/50 dark:bg-black/60">
+        <div data-testid="lead-modal" className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center sm:p-4 bg-black/50 dark:bg-black/60">
           <div className="relative w-full bg-card border border-border shadow-lg rounded-t-xl sm:rounded-lg max-h-[min(92dvh,100dvh)] sm:max-h-[85vh] flex flex-col overflow-hidden sm:max-w-3xl">
             <h2 className="text-base sm:text-lg font-semibold px-4 sm:px-5 py-3 shrink-0 border-b border-border">
               {editingLead ? "Edit Lead" : "New Lead"}
@@ -2708,6 +2724,11 @@ export default function LeadsPage() {
               ) : null}
             </h2>
             <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-5 py-4">
+              {formError && (
+                <div role="alert" className="mb-3 rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:text-rose-300">
+                  {formError}
+                </div>
+              )}
               <DynamicForm
                 formId="lead-form"
                 fields={fieldDefs}

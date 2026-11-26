@@ -277,7 +277,7 @@ export async function getOnboardingChecklist(req: AuthenticatedRequest, res: Res
         label: "Complete business profile",
         description: "Set your business name, industry category, and company details",
         completed: isProfileComplete,
-        href: "/dashboard/settings/profile",
+        href: "/dashboard/profile",
       },
       {
         id: "first_lead",
