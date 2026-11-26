@@ -53,6 +53,22 @@ export class AgentSupervisor {
       }
     }
 
+    if (!options.parentRunId) {
+      const activeDuplicate = await prisma.agentRun.findFirst({
+        where: {
+          businessId: options.businessId,
+          agentType: options.agentType as any,
+          goal: options.goal,
+          status: { in: ["QUEUED", "RUNNING", "WAITING_FOR_APPROVAL"] },
+        },
+        include: { steps: { orderBy: { stepNumber: "asc" } }, approvals: true },
+        orderBy: { createdAt: "desc" },
+      });
+      if (activeDuplicate) {
+        return { run: activeDuplicate, isExisting: true };
+      }
+    }
+
     // 2. Budget & Emergency Stop Pre-Check
     const budgetCheck = await checkWorkspaceBudgetAndEmergencyStop(options.businessId, 0);
     if (!budgetCheck.allowed) {
@@ -554,9 +570,10 @@ export class AgentSupervisor {
       };
     }
 
-    // Atomic Budget Reservation before execution (if proposed spend > 0)
+    // Atomic Budget Reservation before execution (only for real financial commitments > 0;
+    // sandbox/mock simulations do not spend real workspace budget)
     let reservationId: string | null = null;
-    if (proposedCost > 0) {
+    if (proposedCost > 0 && tool.isFinancialCommitment) {
       const reservation = await reserveWorkspaceBudget({
         businessId: ctx.businessId,
         runId: ctx.runId,

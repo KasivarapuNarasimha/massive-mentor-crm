@@ -475,17 +475,16 @@ export default function AgentLiveRunViewPage({
             </h1>
             <div className="flex flex-wrap items-center gap-2 pt-1">
               <span
-                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium border ${
-                  friendlyStatus.tone === "emerald"
-                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                    : friendlyStatus.tone === "amber"
+                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium border ${friendlyStatus.tone === "emerald"
+                  ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                  : friendlyStatus.tone === "amber"
                     ? "bg-amber-50 text-amber-800 border-amber-200"
                     : friendlyStatus.tone === "rose"
-                    ? "bg-rose-50 text-rose-700 border-rose-200"
-                    : friendlyStatus.tone === "blue"
-                    ? "bg-blue-50 text-blue-700 border-blue-200"
-                    : "bg-slate-100 text-slate-700 border-slate-200"
-                }`}
+                      ? "bg-rose-50 text-rose-700 border-rose-200"
+                      : friendlyStatus.tone === "blue"
+                        ? "bg-blue-50 text-blue-700 border-blue-200"
+                        : "bg-slate-100 text-slate-700 border-slate-200"
+                  }`}
               >
                 {isActive && <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse" />}
                 {friendlyStatus.label}
@@ -564,26 +563,24 @@ export default function AgentLiveRunViewPage({
             {progress.stages.map((stage) => (
               <div
                 key={stage.key}
-                className={`rounded-xl border px-3.5 py-2.5 flex items-center gap-2.5 text-xs ${
-                  stage.state === "done"
-                    ? "bg-white border-emerald-200 text-slate-900"
-                    : stage.state === "active"
+                className={`rounded-xl border px-3.5 py-2.5 flex items-center gap-2.5 text-xs ${stage.state === "done"
+                  ? "bg-white border-emerald-200 text-slate-900"
+                  : stage.state === "active"
                     ? "bg-white border-slate-900 text-slate-900 font-semibold shadow-2xs"
                     : stage.state === "error"
-                    ? "bg-rose-50 border-rose-200 text-rose-700 font-medium"
-                    : "bg-slate-100/70 border-slate-200 text-slate-400"
-                }`}
+                      ? "bg-rose-50 border-rose-200 text-rose-700 font-medium"
+                      : "bg-slate-100/70 border-slate-200 text-slate-400"
+                  }`}
               >
                 <span
-                  className={`w-2 h-2 rounded-full shrink-0 ${
-                    stage.state === "done"
-                      ? "bg-emerald-500"
-                      : stage.state === "active"
+                  className={`w-2 h-2 rounded-full shrink-0 ${stage.state === "done"
+                    ? "bg-emerald-500"
+                    : stage.state === "active"
                       ? "bg-slate-900 animate-pulse"
                       : stage.state === "error"
-                      ? "bg-rose-500"
-                      : "bg-slate-300"
-                  }`}
+                        ? "bg-rose-500"
+                        : "bg-slate-300"
+                    }`}
                 />
                 <span>{stage.label}</span>
               </div>
@@ -637,9 +634,42 @@ export default function AgentLiveRunViewPage({
                     <div className="text-sm font-semibold text-slate-900">
                       {friendly.actionTitle}
                     </div>
-                    <span className="self-start px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-800 border border-slate-200">
-                      Proposed Amount: {friendly.amountLabel}
+                    <span
+                      className={`self-start px-2.5 py-1 rounded-full text-xs font-semibold border ${
+                        friendly.isMockSimulation
+                          ? "bg-blue-50 text-blue-700 border-blue-200"
+                          : "bg-amber-50 text-amber-800 border-amber-200"
+                      }`}
+                    >
+                      {friendly.spendTypeLabel}
                     </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2">
+                      <div className="text-[11px] font-semibold uppercase text-slate-500">
+                        Proposed Cost
+                      </div>
+                      <div className="text-xs font-semibold text-slate-900 mt-0.5">
+                        {friendly.proposedCostLabel}
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2">
+                      <div className="text-[11px] font-semibold uppercase text-slate-500">
+                        Actual Cost
+                      </div>
+                      <div className="text-xs font-semibold text-slate-900 mt-0.5">
+                        {friendly.actualCostLabel}
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2">
+                      <div className="text-[11px] font-semibold uppercase text-slate-500">
+                        Approval Status
+                      </div>
+                      <div className="text-xs font-semibold text-slate-900 mt-0.5">
+                        {friendly.statusLabel}
+                      </div>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

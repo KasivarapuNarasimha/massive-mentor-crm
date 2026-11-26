@@ -306,6 +306,11 @@ export interface FriendlyApprovalDetails {
   actionTitle: string;
   purpose: string;
   amountLabel: string;
+  proposedCostLabel: string;
+  actualCostLabel: string;
+  spendTypeLabel: string;
+  isMockSimulation: boolean;
+  statusLabel: string;
   businessImpact: string;
   whyRequired: string;
 }
@@ -329,9 +334,41 @@ export function getFriendlyApprovalDetails(item: AgentApprovalItem): FriendlyApp
       .replace(/_/g, " ")
       .replace(/\b\w/g, (c) => c.toUpperCase());
 
+  const isMockSimulation =
+    Boolean(item.isMockSimulation) || item.actionName === "mock_ads_simulate";
+
   const cost = Number(item.proposedCostInr || 0);
+  const actual = Number(item.actualCostInr ?? 0);
+
   const amountLabel =
     cost > 0 ? `₹${cost.toLocaleString("en-IN")} INR` : "No direct spend";
+
+  const proposedCostLabel = isMockSimulation
+    ? `₹${cost.toLocaleString("en-IN")} INR (Simulated Budget)`
+    : cost > 0
+    ? `₹${cost.toLocaleString("en-IN")} INR`
+    : "₹0 INR";
+
+  const actualCostLabel = isMockSimulation
+    ? "₹0 INR (Mock Simulation)"
+    : actual > 0
+    ? `₹${actual.toLocaleString("en-IN")} INR`
+    : "₹0 INR (Not spent yet)";
+
+  const spendTypeLabel = isMockSimulation
+    ? "Mock Simulation · ₹0 Real Spend"
+    : cost > 0
+    ? "Real Spend / Financial Action"
+    : "External Action · No Direct Spend";
+
+  const statusLabel =
+    item.status === "APPROVED"
+      ? "Approved"
+      : item.status === "REJECTED"
+      ? "Rejected"
+      : item.status === "EXPIRED"
+      ? "Expired"
+      : "Pending Approval";
 
   const rawPurpose =
     item.actionSummary ||
@@ -342,20 +379,27 @@ export function getFriendlyApprovalDetails(item: AgentApprovalItem): FriendlyApp
     .replace(/^Execute\s+[a-z0-9_]+\s+for\s+/i, "Run action for ")
     .replace(new RegExp(item.actionName, "g"), actionTitle);
 
-  const businessImpact =
-    cost > 0
-      ? `Approving lets the agent proceed with a proposed allocation of ₹${cost.toLocaleString("en-IN")} within your workspace limits. Rejecting cancels this action safely with zero spend.`
-      : "Approving lets the agent complete this action and continue your task. Rejecting stops this action safely without making any changes.";
+  const businessImpact = isMockSimulation
+    ? `This is a safe sandbox simulation using a hypothetical ₹${cost.toLocaleString("en-IN")} budget to estimate clicks and leads. Approving spends ₹0 of real money.`
+    : cost > 0
+    ? `Approving authorizes a real spend of ₹${cost.toLocaleString("en-IN")} within your workspace limits. Rejecting cancels this action safely with ₹0 spent.`
+    : "Approving lets the agent complete this action and continue your task. Rejecting stops this action safely without making any changes.";
 
-  const whyRequired =
-    cost > 0
-      ? "Founder approval is required because the proposed amount exceeds your automatic approval limit (₹500), ensuring you stay in full control of spending."
-      : "Founder approval is required before external communications or sensitive business changes are executed.";
+  const whyRequired = isMockSimulation
+    ? "Founder approval is required because the simulated campaign budget exceeds ₹500, ensuring you review campaign plans before execution."
+    : cost > 0
+    ? "Founder approval is required because the proposed amount exceeds your automatic approval limit (₹500), ensuring you stay in full control of real spending."
+    : "Founder approval is required before external communications or sensitive business changes are executed.";
 
   return {
     actionTitle,
     purpose,
     amountLabel,
+    proposedCostLabel,
+    actualCostLabel,
+    spendTypeLabel,
+    isMockSimulation,
+    statusLabel,
     businessImpact,
     whyRequired,
   };

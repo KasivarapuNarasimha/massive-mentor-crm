@@ -91,9 +91,22 @@ export function PendingApprovalsDrawer({
                     <span className="text-sm font-semibold text-slate-900">
                       {friendly.actionTitle}
                     </span>
-                    <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700">
-                      {friendly.amountLabel}
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-xs font-medium border ${
+                        friendly.isMockSimulation
+                          ? "bg-blue-50 text-blue-700 border-blue-200"
+                          : "bg-amber-50 text-amber-800 border-amber-200"
+                      }`}
+                    >
+                      {friendly.spendTypeLabel}
                     </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+                    <span><strong className="text-slate-900">Proposed Cost:</strong> {friendly.proposedCostLabel}</span>
+                    <span>·</span>
+                    <span><strong className="text-slate-900">Actual Cost:</strong> {friendly.actualCostLabel}</span>
+                    <span>·</span>
+                    <span><strong className="text-slate-900">Status:</strong> {friendly.statusLabel}</span>
                   </div>
                   <p className="text-xs text-slate-700 leading-relaxed">
                     <span className="font-medium text-slate-900">Purpose:</span> {friendly.purpose}

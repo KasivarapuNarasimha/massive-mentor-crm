@@ -66,6 +66,8 @@ export interface AgentApprovalItem {
   actionName: string;
   actionSummary: string;
   proposedCostInr: number;
+  actualCostInr?: number;
+  isMockSimulation?: boolean;
   payload?: unknown;
   status: AgentApprovalStatus;
   challengeNonce: string;
