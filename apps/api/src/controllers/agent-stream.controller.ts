@@ -153,6 +153,7 @@ export async function streamAgentRun(req: AuthenticatedRequest, res: Response) {
         actionSummary: a.actionSummary,
         proposedCostInr: Number(a.proposedCostInr),
         status: a.status,
+        challengeNonce: a.challengeNonce,
         expiresAt: a.expiresAt,
       })),
     },

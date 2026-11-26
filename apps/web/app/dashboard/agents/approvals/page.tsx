@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useAuth } from "@/lib/auth-context";
 import { api } from "@/lib/api";
 import type { AgentApprovalItem } from "@/types/agent";
+import { getFriendlyApprovalDetails } from "@/components/agents/agent-ux-helpers";
 
 export default function AgentApprovalsInboxPage() {
   const { token, isAuthenticated } = useAuth();
@@ -14,7 +15,6 @@ export default function AgentApprovalsInboxPage() {
   const [statusFilter, setStatusFilter] = useState<string>("PENDING");
   const [actionLoading, setActionLoading] = useState<string | null>(null);
 
-  // Reject modal state
   const [rejectingItem, setRejectingItem] = useState<AgentApprovalItem | null>(null);
   const [rejectReason, setRejectReason] = useState("");
 
@@ -86,184 +86,187 @@ export default function AgentApprovalsInboxPage() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-900 text-slate-100 p-6 sm:p-8 space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-5">
-        <div>
-          <div className="flex items-center gap-2 text-xs text-slate-400 mb-1">
-            <Link href="/dashboard/agents" className="hover:text-slate-200">
-              Agent Control Center
-            </Link>
-            <span>/</span>
-            <span className="text-slate-200">Approval Inbox</span>
-          </div>
-          <h1 className="text-2xl font-bold text-white tracking-tight">Agent Approval Inbox</h1>
-          <p className="text-xs text-slate-400 mt-0.5">
-            Human-in-the-loop authorization gates for external financial spend, Meta campaigns, and bulk customer communications.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          {["PENDING", "APPROVED", "REJECTED"].map((st) => (
-            <button
-              key={st}
-              onClick={() => setStatusFilter(st)}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition ${
-                statusFilter === st
-                  ? "bg-indigo-600 text-white"
-                  : "bg-slate-800 text-slate-400 hover:text-slate-200"
-              }`}
-            >
-              {st}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Security Banner */}
-      <div className="rounded-xl border border-indigo-500/20 bg-indigo-950/20 p-4 text-xs text-indigo-300 flex items-start gap-3">
-        <svg className="w-5 h-5 text-indigo-400 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
-        </svg>
-        <div>
-          <strong className="text-white font-medium">Autonomous Guardrail Policy:</strong> Even with auto-approval ceilings configured, external mutations like ad spend, real WhatsApp blasts, customer calls, or contract alterations always require cryptographically signed approval here before proceeding.
-        </div>
-      </div>
-
-      {/* Approvals List */}
-      <div className="space-y-4">
-        {loading ? (
-          <div className="rounded-xl border border-slate-800 bg-slate-800/30 p-12 text-center text-sm text-slate-400">
-            Loading approval requests...
-          </div>
-        ) : approvals.length === 0 ? (
-          <div className="rounded-xl border border-slate-800 bg-slate-800/30 p-12 text-center text-sm text-slate-400">
-            No {statusFilter.toLowerCase()} approval requests. Your agents are operating smoothly within baseline limits.
-          </div>
-        ) : (
-          approvals.map((item) => (
-            <div
-              key={item.id}
-              className="rounded-2xl border border-slate-800 bg-slate-800/40 p-6 flex flex-col md:flex-row md:items-center justify-between gap-6 hover:border-slate-700 transition"
-            >
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <span className="text-xs font-mono font-bold px-2.5 py-1 rounded bg-amber-500/10 text-amber-300 border border-amber-500/20">
-                    {item.actionName}
-                  </span>
-                  <span className="text-xs px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono">
-                    Step {item.stepNumber}
-                  </span>
-                  <span className="text-xs font-semibold text-emerald-400">
-                    Proposed Cost: ₹{item.proposedCostInr}
-                  </span>
-                </div>
-
-                <h3 className="text-base font-semibold text-white">{item.actionSummary}</h3>
-
-                {item.runGoal && (
-                  <div className="text-xs text-slate-400 flex items-center gap-2">
-                    <span>Goal:</span>
-                    <Link
-                      href={`/dashboard/agents/runs/${item.runId}`}
-                      className="text-indigo-400 hover:text-indigo-300 underline underline-offset-2 truncate max-w-md"
-                    >
-                      {item.runGoal}
-                    </Link>
-                  </div>
-                )}
-
-                <div className="text-[11px] text-slate-500 font-mono flex items-center gap-4 pt-1">
-                  <span>Nonce: {item.challengeNonce.slice(0, 16)}...</span>
-                  <span>Expires: {new Date(item.expiresAt).toLocaleString()}</span>
-                  <span>Created: {new Date(item.createdAt).toLocaleTimeString()}</span>
-                </div>
-
-                {Boolean(item.payload) && (
-                  <details className="text-xs text-slate-400 mt-2">
-                    <summary className="cursor-pointer hover:text-slate-200">
-                      View Action Parameters
-                    </summary>
-                    <pre className="mt-1.5 p-3 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 font-mono text-[11px] overflow-x-auto">
-                      {JSON.stringify(item.payload, null, 2)}
-                    </pre>
-                  </details>
-                )}
-              </div>
-
-              {item.status === "PENDING" ? (
-                <div className="flex items-center gap-3 shrink-0">
-                  <button
-                    onClick={() => {
-                      setRejectingItem(item);
-                      setRejectReason("");
-                    }}
-                    disabled={actionLoading === item.id}
-                    className="px-4 py-2 text-xs font-semibold rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 transition"
-                  >
-                    Reject
-                  </button>
-                  <button
-                    onClick={() => handleApprove(item)}
-                    disabled={actionLoading === item.id}
-                    className="px-5 py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg transition flex items-center gap-2"
-                  >
-                    {actionLoading === item.id ? "Authorizing..." : "Approve & Resume"}
-                  </button>
-                </div>
-              ) : (
-                <div className="shrink-0">
-                  <span
-                    className={`px-3 py-1 text-xs font-semibold rounded-full ${
-                      item.status === "APPROVED"
-                        ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20"
-                        : "bg-rose-500/10 text-rose-400 border border-rose-500/20"
-                    }`}
-                  >
-                    {item.status}
-                  </span>
-                </div>
-              )}
+    <div className="min-h-screen bg-white text-slate-900 p-6 sm:p-8 space-y-6">
+      <div className="max-w-5xl mx-auto space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-5">
+          <div>
+            <div className="flex items-center gap-2 text-xs text-slate-500 mb-1">
+              <Link href="/dashboard/agents" className="hover:text-slate-900">
+                AI Assistants
+              </Link>
+              <span>/</span>
+              <span className="text-slate-900 font-medium">Approvals</span>
             </div>
-          ))
-        )}
+            <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Founder Approvals</h1>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Review and approve important AI actions before any spending or external communication happens.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-lg">
+            {[
+              { key: "PENDING", label: "Pending" },
+              { key: "APPROVED", label: "Approved" },
+              { key: "REJECTED", label: "Rejected" },
+            ].map((st) => (
+              <button
+                key={st.key}
+                onClick={() => setStatusFilter(st.key)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition ${
+                  statusFilter === st.key
+                    ? "bg-white text-slate-900 shadow-2xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                {st.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs text-slate-600">
+          <strong className="text-slate-900 font-semibold">Why Founder Approval is required:</strong>{" "}
+          Actions that involve spending above your ₹500 automatic limit, ad campaigns, or external customer messages always wait for your explicit approval first.
+        </div>
+
+        <div className="space-y-4">
+          {loading ? (
+            <div className="rounded-xl border border-slate-200 bg-white p-12 text-center text-sm text-slate-500">
+              Loading approval requests...
+            </div>
+          ) : approvals.length === 0 ? (
+            <div className="rounded-xl border border-slate-200 bg-white p-12 text-center text-sm text-slate-500">
+              No {statusFilter.toLowerCase()} approval requests right now.
+            </div>
+          ) : (
+            approvals.map((item) => {
+              const friendly = getFriendlyApprovalDetails(item);
+              return (
+                <div
+                  key={item.id}
+                  className="rounded-xl border border-slate-200 bg-white p-6 space-y-4"
+                >
+                  <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
+                    <div className="space-y-2 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-base font-semibold text-slate-900">
+                          {friendly.actionTitle}
+                        </h3>
+                        <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700 border border-slate-200">
+                          Proposed Amount: {friendly.amountLabel}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                        <div className="rounded-lg bg-slate-50 border border-slate-200 p-3">
+                          <div className="text-[11px] font-semibold text-slate-500 uppercase">Purpose</div>
+                          <p className="text-xs text-slate-800 mt-1 leading-relaxed">{friendly.purpose}</p>
+                        </div>
+                        <div className="rounded-lg bg-slate-50 border border-slate-200 p-3">
+                          <div className="text-[11px] font-semibold text-slate-500 uppercase">Business Impact</div>
+                          <p className="text-xs text-slate-800 mt-1 leading-relaxed">{friendly.businessImpact}</p>
+                        </div>
+                      </div>
+
+                      <p className="text-xs text-slate-500">
+                        <span className="font-medium text-slate-700">Why approval is required:</span> {friendly.whyRequired}
+                      </p>
+
+                      {item.runGoal && (
+                        <div className="text-xs text-slate-500">
+                          Task:{" "}
+                          <Link
+                            href={`/dashboard/agents/runs/${item.runId}`}
+                            className="text-slate-900 font-medium underline underline-offset-2"
+                          >
+                            {item.runGoal}
+                          </Link>
+                        </div>
+                      )}
+                    </div>
+
+                    {item.status === "PENDING" ? (
+                      <div className="flex items-center gap-2.5 shrink-0">
+                        <button
+                          onClick={() => {
+                            setRejectingItem(item);
+                            setRejectReason("");
+                          }}
+                          disabled={actionLoading === item.id}
+                          className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 transition"
+                        >
+                          Reject
+                        </button>
+                        <button
+                          onClick={() => handleApprove(item)}
+                          disabled={actionLoading === item.id}
+                          className="px-5 py-2 text-xs font-semibold rounded-lg bg-slate-900 hover:bg-slate-800 text-white transition"
+                        >
+                          {actionLoading === item.id ? "Approving..." : "Approve"}
+                        </button>
+                      </div>
+                    ) : (
+                      <span
+                        className={`px-3 py-1 text-xs font-medium rounded-full border self-start ${
+                          item.status === "APPROVED"
+                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                            : "bg-rose-50 text-rose-700 border-rose-200"
+                        }`}
+                      >
+                        {item.status === "APPROVED" ? "Approved" : "Rejected"}
+                      </span>
+                    )}
+                  </div>
+
+                  {Boolean(item.payload) && (
+                    <details className="text-xs text-slate-500 pt-2 border-t border-slate-100">
+                      <summary className="cursor-pointer hover:text-slate-800 font-medium">
+                        Technical Details
+                      </summary>
+                      <pre className="mt-2 p-3 rounded-lg bg-slate-50 border border-slate-200 text-slate-700 font-mono text-[11px] overflow-x-auto">
+                        {JSON.stringify(item.payload, null, 2)}
+                      </pre>
+                    </details>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
       </div>
 
-      {/* Reject Modal */}
       {rejectingItem && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-          <div className="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-800 p-6 shadow-2xl">
-            <h3 className="text-lg font-bold text-white">Reject Approval Request</h3>
-            <p className="mt-1 text-xs text-slate-400">
-              Rejecting this request will mark the action step as rejected and prevent the agent from executing it.
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl space-y-4">
+            <h3 className="text-base font-bold text-slate-900">Reject Request</h3>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Rejecting this action prevents the assistant from performing it. No spending or external changes will occur.
             </p>
-
-            <div className="mt-4">
-              <label className="block text-xs font-medium text-slate-300 mb-1">
-                Reason for Rejection (Optional)
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Reason (Optional)
               </label>
               <textarea
                 rows={3}
                 value={rejectReason}
                 onChange={(e) => setRejectReason(e.target.value)}
-                placeholder="e.g. Budget allocation deferred, or creative angle requires refinement."
-                className="w-full rounded-lg bg-slate-900 border border-slate-700 p-2.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+                placeholder="e.g., Please revise the budget or message first."
+                className="w-full rounded-lg bg-white border border-slate-200 p-2.5 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-slate-400"
               />
             </div>
-
-            <div className="mt-6 flex justify-end gap-3">
+            <div className="flex justify-end gap-2.5">
               <button
                 onClick={() => setRejectingItem(null)}
-                className="px-4 py-2 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-200 text-xs font-medium transition"
+                className="px-4 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium"
               >
-                Back
+                Cancel
               </button>
               <button
                 onClick={handleConfirmReject}
                 disabled={actionLoading === rejectingItem.id}
-                className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition"
+                className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold"
               >
-                {actionLoading === rejectingItem.id ? "Rejecting..." : "Confirm Rejection"}
+                {actionLoading === rejectingItem.id ? "Rejecting..." : "Confirm Reject"}
               </button>
             </div>
           </div>
