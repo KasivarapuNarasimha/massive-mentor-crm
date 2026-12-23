@@ -9,6 +9,7 @@ export type MemberPermissionsJson = {
   modules?: string[];
   template?: string;
   customized?: boolean;
+  commercialActions?: unknown;
 };
 
 /** Business-level module allowlist stored in Business.settings.moduleAccess */
@@ -617,10 +618,18 @@ export async function setMemberModules(input: {
   });
   if (!member) throw new Error("User is not a member of this business");
 
+  const rawExisting =
+    member.permissions && typeof member.permissions === "object" && !Array.isArray(member.permissions)
+      ? (member.permissions as Record<string, unknown>)
+      : null;
+  const existingModules = Array.isArray(rawExisting?.modules)
+    ? (rawExisting.modules as unknown[]).filter((k): k is string => typeof k === "string")
+    : [];
   const validKeys = new Set(MODULE_CATALOG.map((m) => m.key));
   const modules = Array.from(
     new Set([
-      ...input.modules.filter((k) => validKeys.has(k)),
+      ...input.modules.filter((k) => validKeys.has(k) && k !== "quotations"),
+      ...(existingModules.includes("quotations") || input.modules.includes("quotations") ? ["quotations"] : []),
       ...alwaysOnModules(),
     ])
   );
@@ -629,6 +638,9 @@ export async function setMemberModules(input: {
     modules,
     template: input.template || input.role || member.role,
     customized: input.customized !== false,
+    ...(rawExisting && rawExisting.commercialActions !== undefined
+      ? { commercialActions: rawExisting.commercialActions }
+      : {}),
   };
 
   const data: { permissions: object; role?: string } = {
@@ -636,16 +648,31 @@ export async function setMemberModules(input: {
   };
   if (input.role) {
     data.role = input.role;
+  }
+
+  let updated;
+  try {
+    updated = await prisma.businessMember.update({
+      where: {
+        id: member.id,
+        ...(member.updatedAt ? { updatedAt: member.updatedAt } : {}),
+        ...(member.permissions != null ? { permissions: { equals: member.permissions as object } } : {}),
+      } as Parameters<typeof prisma.businessMember.update>[0]["where"],
+      data,
+    });
+  } catch (err: unknown) {
+    if (err && typeof err === "object" && "code" in err && (err as { code?: string }).code === "P2025") {
+      throw new Error("Concurrent permission change detected; please refresh and retry");
+    }
+    throw err;
+  }
+
+  if (input.role) {
     await prisma.user.update({
       where: { id: input.userId },
       data: { role: input.role },
     }).catch(() => undefined);
   }
-
-  const updated = await prisma.businessMember.update({
-    where: { id: member.id },
-    data,
-  });
 
   const { recordAudit } = await import("./audit.service.js");
   await recordAudit({
