@@ -572,11 +572,31 @@ server = app.listen(PORT, () => {
   setTimeout(runWaEnterprise, 90_000);
   setInterval(runWaEnterprise, 2 * 60 * 1000);
 
+  // AI Workflow Schedules & Triggers (distributed-lock & idempotency protected)
+  const runWorkflowSchedules = async () => {
+    const { runMonitoredJob, recordJobSkipped } = await import("./lib/job-monitor.js");
+    await runMonitoredJob("agent-workflow-scheduler", async () => {
+      const { withDistributedLock } = await import("./lib/distributed-lock.js");
+      const { processDueWorkflowSchedules } = await import("./services/agent-runtime/workflow-scheduler.service.js");
+      const { ran, result } = await withDistributedLock("agent-workflow-scheduler", () =>
+        processDueWorkflowSchedules()
+      );
+      if (!ran) {
+        recordJobSkipped("agent-workflow-scheduler", "lock_held_by_other_instance");
+        return { skipped: true };
+      }
+      return result;
+    });
+  };
+  setTimeout(runWorkflowSchedules, 15_000);
+  setInterval(runWorkflowSchedules, 60_000);
+
   log.info("scheduler.started", {
     jobs: [
       "saas-billing-daily",
       "team-activity-daily-report",
       "whatsapp-enterprise-jobs",
+      "agent-workflow-scheduler",
       "backup-scheduler",
     ],
   });

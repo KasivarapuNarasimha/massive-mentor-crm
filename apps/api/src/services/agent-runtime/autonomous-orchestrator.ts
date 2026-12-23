@@ -2,6 +2,11 @@ import { prisma } from "../../lib/prisma.js";
 import { recordAgentAuditLog } from "./audit.service.js";
 import { checkWorkspaceBudgetAndEmergencyStop, reserveWorkspaceBudget, releaseBudgetReservation } from "./budget.service.js";
 import { createAgentApproval } from "./approval.service.js";
+import { AgentSupervisor } from "./supervisor.js";
+import {
+  buildChildMissionContext,
+  recordChildOutcomeToMissionContext,
+} from "./mission-context.service.js";
 import { broadcastAgentEvent } from "./queue.js";
 import { cancelAgentRun } from "./execution-control.js";
 import type { AgentType, AgentRunStatus } from "./types.js";
@@ -526,16 +531,23 @@ export class AutonomousOrchestrator {
         return; // Pause stage dispatch until approval
       }
 
-      // Dispatch child specialist AgentRun
+      // Build tenant- and mission-scoped upstream context for this downstream child
+      const childMissionCtx = await buildChildMissionContext({
+        parentRunId: parentRun.id,
+        businessId: parentRun.businessId,
+        assignedTask: task.title,
+      });
+
+      // Dispatch child specialist AgentRun (QUEUED for P1 AgentSupervisor)
       const childRun = await prisma.agentRun.create({
         data: {
           businessId: parentRun.businessId,
           userId: parentRun.userId,
           agentType: task.agentType as any,
           goal: `[Specialist Task: ${task.title}] ${task.instructions}`,
-          status: "RUNNING",
-          currentStepNum: 1,
-          maxSteps: 8,
+          status: "QUEUED",
+          currentStepNum: 0,
+          maxSteps: 4,
           maxBudgetInr: task.allocatedBudgetInr,
           spentBudgetInr: 0,
           delegationDepth: targetDepth,
@@ -546,6 +558,8 @@ export class AutonomousOrchestrator {
             stageIndex,
             parentGoal: state.plan.goal,
             instructions: task.instructions,
+            specialistProfile: task.agentType,
+            ...(childMissionCtx ? { missionContext: childMissionCtx } : {}),
           } as any,
         },
       });
@@ -572,95 +586,130 @@ export class AutonomousOrchestrator {
         latencyMs: 40,
       });
 
-      // Persist state with DISPATCHED before simulation
+      // Persist state with DISPATCHED before execution
       await prisma.agentRun.update({
         where: { id: parentRun.id },
         data: { inputParams: state as any },
       });
 
-      // Execute mock/sandbox specialist task and auto-propagate structured result
-      await this.simulateSpecialistExecution(childRun.id, task);
+      // Execute genuine specialist child through P1 Dynamic AgentSupervisor
+      await this.executeSpecialistChild(childRun.id, task);
     }
   }
 
   /**
-   * Simulates specialist execution cleanly in sandbox and sends a structured message contract
+   * Executes a delegated child AgentRun through the P1 Dynamic AgentSupervisor
+   * and propagates the real execution result (or failure / approval pause) back to the parent.
    */
-  private async simulateSpecialistExecution(childRunId: string, task: DecomposedSubtask): Promise<void> {
+  private async executeSpecialistChild(childRunId: string, task: DecomposedSubtask): Promise<void> {
     const childRun = await prisma.agentRun.findUnique({ where: { id: childRunId } });
     if (!childRun) return;
 
-    // Simulate task execution step on child
-    await prisma.agentStep.create({
-      data: {
-        runId: childRun.id,
+    const startTime = Date.now();
+    try {
+      const supervisor = new AgentSupervisor();
+      const childOutput = await supervisor.executeRun(childRun.id);
+
+      if (childOutput.status === "WAITING_FOR_APPROVAL") {
+        await recordChildOutcomeToMissionContext({
+          parentRunId: childRun.parentRunId!,
+          businessId: childRun.businessId,
+          userId: childRun.userId,
+          taskId: task.taskId,
+          childRunId: childRun.id,
+          agentType: childRun.agentType,
+          taskTitle: task.title,
+          status: "WAITING_FOR_APPROVAL",
+          summary: childOutput.approvalRequired?.actionSummary || task.title,
+          error: "Waiting for Founder approval",
+        });
+        await this.recordStepSafely({
+          runId: childRun.parentRunId!,
+          businessId: childRun.businessId,
+          stepType: "APPROVAL_REQUEST",
+          status: "PENDING",
+          summary: `Child ${task.agentType} paused for Founder approval: ${childOutput.approvalRequired?.actionSummary || task.title}`,
+          toolName: childOutput.approvalRequired?.actionName || `approval_${task.agentType.toLowerCase()}`,
+          toolInput: { childRunId: childRun.id, approvalId: childOutput.approvalRequired?.id } as any,
+          tokensUsed: 0,
+          latencyMs: Date.now() - startTime,
+        });
+        await prisma.agentRun.update({
+          where: { id: childRun.parentRunId! },
+          data: { status: "WAITING_FOR_APPROVAL" },
+        });
+        return;
+      }
+
+      const succeeded = childOutput.status === "COMPLETED";
+      const outData = (childOutput.outputResult || {}) as Record<string, unknown>;
+      const summary =
+        (outData.message as string) ||
+        childOutput.failureReason ||
+        `${task.agentType} finished with status ${childOutput.status}`;
+      const recs = Array.isArray(outData.recommendations) ? (outData.recommendations as string[]) : [];
+
+      await recordChildOutcomeToMissionContext({
+        parentRunId: childRun.parentRunId!,
         businessId: childRun.businessId,
-        stepNumber: 1,
-        stepType: "TOOL_CALL",
-        status: "SUCCESS",
-        summary: `Specialist executed assigned instructions: ${task.instructions.slice(0, 80)}`,
-        toolName: `execute_${task.agentType.toLowerCase()}`,
-        toolInput: { taskId: task.taskId, instructions: task.instructions } as any,
-        toolOutput: {
-          success: true,
-          actionSummary: `Completed ${task.title}`,
-          simulatedArtifact: `${task.agentType} produced verified deliverable.`,
-        } as any,
-        tokensUsed: 120,
-        latencyMs: 110,
-      },
-    });
+        userId: childRun.userId,
+        taskId: task.taskId,
+        childRunId: childRun.id,
+        agentType: childRun.agentType,
+        taskTitle: task.title,
+        status: childOutput.status === "KILLED" ? "KILLED" : succeeded ? "COMPLETED" : "FAILED",
+        summary,
+        outputData: outData,
+        recommendations: recs,
+        error: succeeded ? undefined : childOutput.failureReason || `Child run ended with ${childOutput.status}`,
+      });
 
-    // Mark child as completed with structured output
-    const childOutput = {
-      taskId: task.taskId,
-      agentType: task.agentType,
-      title: task.title,
-      summary: `Completed ${task.title} with high confidence.`,
-      deliverable: {
-        status: "verified",
-        artifacts: [`${task.title} deliverable asset`],
-        recommendation: `Recommended immediate progression to dependent stages.`,
-      },
-    };
-
-    await prisma.agentRun.update({
-      where: { id: childRun.id },
-      data: {
-        status: "COMPLETED",
-        outputResult: childOutput as any,
-        spentBudgetInr: Math.round(task.allocatedBudgetInr * 0.4),
-        completedAt: new Date(),
-      },
-    });
-
-    // Construct typed structured message contract
-    const messageContract: AgentMessageContract = {
-      messageId: `msg-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`,
-      correlationId: `corr-${task.taskId}`,
-      parentRunId: childRun.parentRunId!,
-      childRunId: childRun.id,
-      businessId: childRun.businessId,
-      senderType: childRun.agentType as AgentType,
-      recipientType: "OPERATIONS_AGENT",
-      taskType: task.title,
-      status: "SUCCESS",
-      payload: {
-        summary: childOutput.summary,
-        decisionTier: "RECOMMENDATION",
-        data: childOutput.deliverable,
-        recommendations: [childOutput.deliverable.recommendation],
-        metrics: {
-          tokensUsed: 120,
-          costInr: Math.round(task.allocatedBudgetInr * 0.4),
-          latencyMs: 110,
+      const messageContract: AgentMessageContract = {
+        messageId: `msg-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`,
+        correlationId: `corr-${task.taskId}`,
+        parentRunId: childRun.parentRunId!,
+        childRunId: childRun.id,
+        businessId: childRun.businessId,
+        senderType: childRun.agentType as AgentType,
+        recipientType: "OPERATIONS_AGENT",
+        taskType: task.title,
+        status: childOutput.status === "KILLED" ? "CANCELLED" : succeeded ? "SUCCESS" : "FAILED",
+        payload: {
+          summary,
+          decisionTier: "RECOMMENDATION",
+          data: succeeded ? outData : { ...outData, error: childOutput.failureReason || `Child run ended with ${childOutput.status}` },
+          recommendations: Array.isArray(outData.recommendations) ? (outData.recommendations as string[]) : [],
+          metrics: {
+            tokensUsed: 0,
+            costInr: childOutput.spentBudgetInr,
+            latencyMs: Date.now() - startTime,
+          },
         },
-      },
-      timestamp: new Date().toISOString(),
-    };
+        timestamp: new Date().toISOString(),
+      };
 
-    // Propagate result back to parent
-    await this.propagateChildResult(messageContract);
+      await this.propagateChildResult(messageContract);
+    } catch (err: any) {
+      const errMsg = err?.message || String(err);
+      const failContract: AgentMessageContract = {
+        messageId: `msg-err-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`,
+        correlationId: `corr-${task.taskId}`,
+        parentRunId: childRun.parentRunId!,
+        childRunId: childRun.id,
+        businessId: childRun.businessId,
+        senderType: childRun.agentType as AgentType,
+        recipientType: "OPERATIONS_AGENT",
+        taskType: task.title,
+        status: "FAILED",
+        payload: {
+          summary: `Child ${task.agentType} failed: ${errMsg}`,
+          decisionTier: "RECOMMENDATION",
+          data: { error: errMsg },
+        },
+        timestamp: new Date().toISOString(),
+      };
+      await this.propagateChildResult(failContract);
+    }
   }
 
   /**
@@ -751,7 +800,7 @@ export class AutonomousOrchestrator {
     });
 
     // 7. Check if child failed -> handle bounded retry or failure policy
-    if (contract.status === "FAILED") {
+    if (contract.status === "FAILED" || contract.status === "CANCELLED") {
       if (task && task.retryCount < task.maxRetries) {
         task.retryCount++;
         task.status = "PENDING";
@@ -928,6 +977,11 @@ export class AutonomousOrchestrator {
     const waitingTask = currentStage?.tasks.find((t) => t.requiresApproval && t.status === "DISPATCHED");
 
     if (waitingTask) {
+      const childMissionCtx = await buildChildMissionContext({
+        parentRunId: parentRun.id,
+        businessId: parentRun.businessId,
+        assignedTask: waitingTask.title,
+      });
       // Create and dispatch child
       const childRun = await prisma.agentRun.create({
         data: {
@@ -935,9 +989,9 @@ export class AutonomousOrchestrator {
           userId: parentRun.userId,
           agentType: waitingTask.agentType as any,
           goal: `[Specialist Task: ${waitingTask.title}] ${waitingTask.instructions}`,
-          status: "RUNNING",
-          currentStepNum: 1,
-          maxSteps: 8,
+          status: "QUEUED",
+          currentStepNum: 0,
+          maxSteps: 4,
           maxBudgetInr: waitingTask.allocatedBudgetInr,
           spentBudgetInr: 0,
           delegationDepth: parentRun.delegationDepth + 1,
@@ -948,6 +1002,8 @@ export class AutonomousOrchestrator {
             stageIndex: state.currentStageIndex,
             parentGoal: state.plan.goal,
             instructions: waitingTask.instructions,
+            specialistProfile: waitingTask.agentType,
+            ...(childMissionCtx ? { missionContext: childMissionCtx } : {}),
             approved: true,
           } as any,
         },
@@ -963,8 +1019,8 @@ export class AutonomousOrchestrator {
         },
       });
 
-      // Simulate completion and propagate
-      await this.simulateSpecialistExecution(childRun.id, waitingTask);
+      // Execute genuine specialist child through P1 Dynamic AgentSupervisor
+      await this.executeSpecialistChild(childRun.id, waitingTask);
       return true;
     }
 

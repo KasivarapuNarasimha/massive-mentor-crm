@@ -8,6 +8,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
 import { toMoneyNumber } from "../lib/money.js";
 import { AgentToolRegistry, AGENT_MANIFESTS } from "./agent-runtime/registry.js";
+import { AgentSupervisor } from "./agent-runtime/supervisor.js";
 import { checkWorkspaceBudgetAndEmergencyStop } from "./agent-runtime/budget.service.js";
 import { evaluateActionPolicy } from "./agent-runtime/policy-engine.service.js";
 import { createAgentApproval } from "./agent-runtime/approval.service.js";
@@ -298,51 +299,38 @@ export async function delegateSpecialistAction(params: {
       userId: params.userId,
       agentType: params.agentType,
       goal: params.purpose,
-      status: "RUNNING",
+      status: "QUEUED",
+      currentStepNum: 0,
+      maxSteps: 3,
       parentRunId: parent.id,
       delegationDepth: 1,
-      maxBudgetInr: 0,
+      maxBudgetInr: params.proposedCostInr || 0,
       idempotencyKey: childKey,
-      lockedUntil: new Date(Date.now() + 15 * 60 * 1000),
-      inputParams: { objectiveType: "revenue", parentCoordinator: "AI_CRO_AGENT", toolName: params.toolName },
+      inputParams: {
+        objectiveType: "revenue",
+        parentCoordinator: "AI_CRO_AGENT",
+        specialistProfile: params.agentType,
+        singleToolDelegation: true,
+        requestedTool: params.toolName,
+        requestedArgs: params.toolArgs || {},
+      } as Prisma.InputJsonValue,
     },
   });
 
   try {
-    const registry = AgentToolRegistry.getInstance();
-    const tool = registry.getTool(params.toolName);
-    if (!tool) throw new Error(`TOOL_NOT_PERMITTED: ${params.toolName} is not registered.`);
-    const ctx = await commandContext(params.userId, params.businessId, child.id);
-    const result = await tool.execute(ctx, params.toolArgs || {});
-    const data = asRecord(result.data);
-    const summary = result.message || params.purpose;
-    await prisma.agentRun.update({
-      where: { id: child.id },
-      data: {
-        status: "COMPLETED",
-        completedAt: new Date(),
-        lockToken: null,
-        lockedUntil: null,
-        outputResult: {
-          executed: true,
-          summary,
-          total: typeof data.total === "number" ? data.total : null,
-          blocked: false,
-        },
-      },
-    });
-    await recordStep({
+    const childResult = await new AgentSupervisor().executeRun(child.id);
+    const outData = asRecord(childResult.outputResult);
+    const summary =
+      (typeof outData.message === "string" && outData.message) ||
+      childResult.failureReason ||
+      params.purpose;
+    return {
       runId: child.id,
-      businessId: params.businessId,
-      stepNumber: 1,
-      stepType: "TOOL_CALL",
-      status: "SUCCESS",
+      status: childResult.status,
+      executed: childResult.status === "COMPLETED",
       summary,
-      toolName: params.toolName,
-      toolInput: params.toolArgs,
-      toolOutput: { total: typeof data.total === "number" ? data.total : null },
-    });
-    return { runId: child.id, status: "COMPLETED", executed: true, summary };
+      failureReason: childResult.failureReason || undefined,
+    };
   } catch (err) {
     const message = err instanceof Error ? err.stack || err.message : String(err);
     await prisma.agentRun.update({

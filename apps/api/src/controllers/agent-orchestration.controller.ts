@@ -11,7 +11,8 @@ async function getReqContext(req: AuthenticatedRequest): Promise<{ businessId: s
   const userId = req.user?.id;
   if (!userId) return null;
   let businessId: string | null = null;
-  if (req.strictBusinessContext?.businessId) businessId = req.strictBusinessContext.businessId;
+  if (req.businessId) businessId = req.businessId;
+  else if (req.strictBusinessContext?.businessId) businessId = req.strictBusinessContext.businessId;
   else if (req.tenant?.businessId) businessId = req.tenant.businessId;
   else if (req.headers["x-business-id"]) businessId = req.headers["x-business-id"] as string;
   else if (req.headers["x-workspace-id"]) businessId = req.headers["x-workspace-id"] as string;

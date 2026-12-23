@@ -23,7 +23,8 @@ async function getReqContext(req: AuthenticatedRequest): Promise<{ businessId: s
   const userId = req.user?.id;
   if (!userId) return null;
   let businessId: string | null = null;
-  if (req.strictBusinessContext?.businessId) businessId = req.strictBusinessContext.businessId;
+  if (req.businessId) businessId = req.businessId;
+  else if (req.strictBusinessContext?.businessId) businessId = req.strictBusinessContext.businessId;
   else if (req.tenant?.businessId) businessId = req.tenant.businessId;
   else if (req.headers["x-business-id"]) businessId = req.headers["x-business-id"] as string;
   else if (req.headers["x-workspace-id"]) businessId = req.headers["x-workspace-id"] as string;
@@ -33,7 +34,18 @@ async function getReqContext(req: AuthenticatedRequest): Promise<{ businessId: s
 }
 
 const createRunSchema = z.object({
-  agentType: z.enum(["MARKETING_AGENT", "SALES_AGENT", "OPERATIONS_AGENT", "SUPPORT_AGENT"]),
+  agentType: z.enum([
+    "MARKETING_AGENT",
+    "SALES_AGENT",
+    "OPERATIONS_AGENT",
+    "SUPPORT_AGENT",
+    "AI_CRO_AGENT",
+    "DEMO_AGENT",
+    "NEGOTIATION_AGENT",
+    "CUSTOMER_ONBOARDING_AGENT",
+    "CUSTOMER_SUCCESS_AGENT",
+    "REVENUE_INTELLIGENCE_AGENT",
+  ]),
   goal: z.string().min(5).max(1000),
   inputParams: z.record(z.unknown()).optional().default({}),
   maxBudgetInr: z.number().min(0).max(1_000_000).optional(),
@@ -59,7 +71,11 @@ export async function createRun(req: AuthenticatedRequest, res: Response) {
     return;
   }
 
-  if (isRevenueObjectiveIntent(parsed.data.goal, parsed.data.inputParams)) {
+  const manifestKey = parsed.data.agentType;
+  const manifest = AGENT_MANIFESTS[manifestKey];
+  const dbAgentType = manifest?.type ?? "OPERATIONS_AGENT";
+
+  if (dbAgentType !== "AI_CRO_AGENT" && isRevenueObjectiveIntent(parsed.data.goal, parsed.data.inputParams)) {
     res.status(400).json({ error: "REVENUE_ROOT_REQUIRED: Revenue objectives must start as one AI_CRO_AGENT parent run." });
     return;
   }
@@ -68,9 +84,12 @@ export async function createRun(req: AuthenticatedRequest, res: Response) {
     const { run, isExisting } = await supervisor.createOrGetRun({
       businessId,
       userId,
-      agentType: parsed.data.agentType,
+      agentType: dbAgentType,
       goal: parsed.data.goal,
-      inputParams: parsed.data.inputParams,
+      inputParams: {
+        ...parsed.data.inputParams,
+        manifestKey,
+      },
       maxBudgetInr: parsed.data.maxBudgetInr,
       maxSteps: parsed.data.maxSteps,
       idempotencyKey: parsed.data.idempotencyKey,

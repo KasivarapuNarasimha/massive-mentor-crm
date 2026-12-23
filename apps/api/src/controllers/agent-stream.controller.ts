@@ -12,6 +12,7 @@ const MAX_USER_CONCURRENT_SSE = 5;
 const MAX_WORKSPACE_CONCURRENT_SSE = 20;
 
 async function getReqBusinessId(req: AuthenticatedRequest): Promise<string | null> {
+  if (req.businessId) return req.businessId;
   if (req.strictBusinessContext?.businessId) return req.strictBusinessContext.businessId;
   if (req.tenant?.businessId) return req.tenant.businessId;
   const headerBid = (req.headers["x-business-id"] as string) || (req.headers["x-workspace-id"] as string);

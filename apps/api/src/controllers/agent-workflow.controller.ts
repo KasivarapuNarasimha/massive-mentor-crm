@@ -9,12 +9,21 @@ import {
   launchOrchestratedWorkflow,
   type AgentWorkflowDefinition,
 } from "../services/agent-runtime/workflow-orchestrator.js";
+import {
+  listWorkflowSchedules,
+  createWorkflowSchedule,
+  updateWorkflowSchedule,
+  pauseWorkflowSchedule,
+  resumeWorkflowSchedule,
+  deleteWorkflowSchedule,
+} from "../services/agent-runtime/workflow-scheduler.service.js";
 
 async function getReqContext(req: AuthenticatedRequest): Promise<{ businessId: string; userId: string } | null> {
   const userId = req.user?.id;
   if (!userId) return null;
   let businessId: string | null = null;
-  if (req.strictBusinessContext?.businessId) businessId = req.strictBusinessContext.businessId;
+  if (req.businessId) businessId = req.businessId;
+  else if (req.strictBusinessContext?.businessId) businessId = req.strictBusinessContext.businessId;
   else if (req.tenant?.businessId) businessId = req.tenant.businessId;
   else if (req.headers["x-business-id"]) businessId = req.headers["x-business-id"] as string;
   else if (req.headers["x-workspace-id"]) businessId = req.headers["x-workspace-id"] as string;
@@ -49,7 +58,7 @@ export async function validateWorkflow(req: AuthenticatedRequest, res: Response)
     nodes: nodes || [],
     edges: edges || [],
   });
-  res.json({ validation: result });
+  res.json({ result, validation: result });
 }
 
 /**
@@ -114,16 +123,26 @@ export async function launchWorkflow(req: AuthenticatedRequest, res: Response) {
     return;
   }
 
-  const { workflow, idempotencyKey } = req.body || {};
+  const { workflowId, workflow, idempotencyKey } = req.body || {};
   if (!workflow || !Array.isArray(workflow.nodes)) {
     res.status(400).json({ error: "Invalid workflow payload: must include workflow definition with nodes" });
     return;
   }
 
+  let effectiveWorkflow = workflow as AgentWorkflowDefinition;
+  const lookupId = workflowId || effectiveWorkflow.id;
+  if (lookupId) {
+    const savedList = await getWorkspaceWorkflows(ctx.businessId);
+    const saved = savedList.find((w) => w.id === lookupId);
+    if (saved?.readOnly) {
+      effectiveWorkflow = { ...effectiveWorkflow, readOnly: true };
+    }
+  }
+
   const result = await launchOrchestratedWorkflow({
     businessId: ctx.businessId,
     userId: ctx.userId,
-    workflow: workflow as AgentWorkflowDefinition,
+    workflow: effectiveWorkflow,
     idempotencyKey,
   });
 
@@ -139,4 +158,77 @@ export async function launchWorkflow(req: AuthenticatedRequest, res: Response) {
     message: "Multi-agent workflow launched successfully",
     run: result.run,
   });
+}
+
+export async function listSchedulesHandler(req: AuthenticatedRequest, res: Response) {
+  const ctx = await getReqContext(req);
+  if (!ctx) return res.status(400).json({ error: "Missing active workspace context" });
+  const schedules = await listWorkflowSchedules(ctx.businessId);
+  return res.json({ schedules });
+}
+
+export async function createScheduleHandler(req: AuthenticatedRequest, res: Response) {
+  const ctx = await getReqContext(req);
+  if (!ctx) return res.status(400).json({ error: "Missing active workspace context" });
+  const body = req.body || {};
+  if (!body.workflowId || !body.scheduleType) {
+    return res.status(400).json({ error: "workflowId and scheduleType are required" });
+  }
+  try {
+    const result = await createWorkflowSchedule({
+      businessId: ctx.businessId,
+      userId: ctx.userId,
+      workflowId: String(body.workflowId),
+      name: body.name ? String(body.name) : undefined,
+      scheduleType: String(body.scheduleType),
+      timezone: body.timezone ? String(body.timezone) : undefined,
+      runAt: body.runAt ?? null,
+      timeOfDay: body.timeOfDay ? String(body.timeOfDay) : undefined,
+      dayOfWeek: body.dayOfWeek !== undefined && body.dayOfWeek !== null ? Number(body.dayOfWeek) : null,
+      dayOfMonth: body.dayOfMonth !== undefined && body.dayOfMonth !== null ? Number(body.dayOfMonth) : null,
+      intervalMinutes: body.intervalMinutes !== undefined && body.intervalMinutes !== null ? Number(body.intervalMinutes) : null,
+      maxRetries: body.maxRetries !== undefined ? Number(body.maxRetries) : undefined,
+    });
+    if (!result.ok) return res.status(400).json({ error: result.error });
+    return res.status(201).json({ schedule: result.schedule });
+  } catch (err) {
+    return res.status(400).json({ error: err instanceof Error ? err.message : "Failed to create schedule" });
+  }
+}
+
+export async function updateScheduleHandler(req: AuthenticatedRequest, res: Response) {
+  const ctx = await getReqContext(req);
+  if (!ctx) return res.status(400).json({ error: "Missing active workspace context" });
+  const id = String(req.params.id);
+  try {
+    const result = await updateWorkflowSchedule(ctx.businessId, id, req.body || {});
+    if (!result.ok) return res.status(404).json({ error: result.error });
+    return res.json({ schedule: result.schedule });
+  } catch (err) {
+    return res.status(400).json({ error: err instanceof Error ? err.message : "Failed to update schedule" });
+  }
+}
+
+export async function pauseScheduleHandler(req: AuthenticatedRequest, res: Response) {
+  const ctx = await getReqContext(req);
+  if (!ctx) return res.status(400).json({ error: "Missing active workspace context" });
+  const result = await pauseWorkflowSchedule(ctx.businessId, String(req.params.id));
+  if (!result.ok) return res.status(404).json({ error: result.error });
+  return res.json({ schedule: result.schedule });
+}
+
+export async function resumeScheduleHandler(req: AuthenticatedRequest, res: Response) {
+  const ctx = await getReqContext(req);
+  if (!ctx) return res.status(400).json({ error: "Missing active workspace context" });
+  const result = await resumeWorkflowSchedule(ctx.businessId, String(req.params.id));
+  if (!result.ok) return res.status(404).json({ error: result.error });
+  return res.json({ schedule: result.schedule });
+}
+
+export async function deleteScheduleHandler(req: AuthenticatedRequest, res: Response) {
+  const ctx = await getReqContext(req);
+  if (!ctx) return res.status(400).json({ error: "Missing active workspace context" });
+  const result = await deleteWorkflowSchedule(ctx.businessId, String(req.params.id));
+  if (!result.ok) return res.status(404).json({ error: result.error });
+  return res.json({ success: true });
 }

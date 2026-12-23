@@ -3,6 +3,7 @@ import crypto from "crypto";
 import { prisma } from "../../lib/prisma.js";
 import { AgentSupervisor } from "./supervisor.js";
 import { recordAgentAuditLog } from "./audit.service.js";
+import { onWorkflowChildRunFinished } from "./workflow-dag-runner.service.js";
 
 export const agentEventBus = new EventEmitter();
 // Allow multiple SSE clients to listen without Node EventEmitter warning
@@ -226,18 +227,33 @@ class AgentQueueWorker {
         },
       });
 
-      broadcastAgentEvent({
-        runId: candidate.id,
-        businessId: candidate.businessId,
-        type:
-          result.status === "COMPLETED"
-            ? "RUN_COMPLETED"
-            : result.status === "WAITING_FOR_APPROVAL"
-              ? "APPROVAL_REQUESTED"
-              : "RUN_FAILED",
-        timestamp: new Date().toISOString(),
-        data: result as unknown as Record<string, unknown>,
+      if (result.status !== "RUNNING") {
+        broadcastAgentEvent({
+          runId: candidate.id,
+          businessId: candidate.businessId,
+          type:
+            result.status === "COMPLETED"
+              ? "RUN_COMPLETED"
+              : result.status === "WAITING_FOR_APPROVAL"
+                ? "APPROVAL_REQUESTED"
+                : "RUN_FAILED",
+          timestamp: new Date().toISOString(),
+          data: result as unknown as Record<string, unknown>,
+        });
+      }
+
+      if (candidate.parentRunId) {
+        await onWorkflowChildRunFinished(candidate.id);
+      }
+
+      // Immediately check if more queued jobs (e.g. DAG sibling/downstream nodes) are ready
+      const hasMoreQueued = await prisma.agentRun.findFirst({
+        where: { status: "QUEUED", OR: [{ lockedUntil: null }, { lockedUntil: { lt: new Date() } }] },
+        select: { id: true },
       });
+      if (hasMoreQueued) {
+        this.triggerNow();
+      }
     } catch (err: any) {
       console.error(`[AgentQueueWorker] Run ${candidate.id} execution failed:`, err);
       await prisma.agentRun.updateMany({
@@ -258,6 +274,10 @@ class AgentQueueWorker {
         timestamp: new Date().toISOString(),
         data: { error: err.message },
       });
+
+      if (candidate.parentRunId) {
+        await onWorkflowChildRunFinished(candidate.id);
+      }
     } finally {
       clearInterval(heartbeatInterval);
     }

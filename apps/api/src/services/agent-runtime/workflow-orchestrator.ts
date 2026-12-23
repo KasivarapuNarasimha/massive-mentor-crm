@@ -1,6 +1,7 @@
 import { prisma } from "../../lib/prisma.js";
 import { recordAgentAuditLog } from "./audit.service.js";
 import { isRevenueWorkflow, startRevenueObjective } from "../revenue-cro-orchestrator.service.js";
+import { agentWorker } from "./queue.js";
 import type { AgentType } from "@prisma/client";
 
 export interface WorkflowNode {
@@ -10,6 +11,7 @@ export interface WorkflowNode {
   instructions: string;
   allocatedBudgetInr: number;
   requiresApproval?: boolean;
+  allowedTools?: string[];
   position: { x: number; y: number };
   status?: "PENDING" | "QUEUED" | "RUNNING" | "WAITING_FOR_APPROVAL" | "COMPLETED" | "FAILED" | "CANCELLED";
   runId?: string;
@@ -32,6 +34,7 @@ export interface AgentWorkflowDefinition {
   edges: WorkflowEdge[];
   isBuiltIn?: boolean;
   isTemplate?: boolean;
+  readOnly?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -49,6 +52,95 @@ export interface WorkflowValidationResult {
  * Built-in production enterprise workflow templates
  */
 export const BUILTIN_WORKFLOW_TEMPLATES: AgentWorkflowDefinition[] = [
+  {
+    id: "template-revenue-growth-mission",
+    name: "Massive Mentor Revenue Growth Mission",
+    description:
+      "End-to-end revenue growth mission: AI CRO analyzes pipeline, Operations/Support/Marketing audit priorities, customer health & campaign briefs, Sales qualifies leads & creates CRM follow-up tasks, and Meta Ads preview pauses for Founder Approval.",
+    estimatedBudgetInr: 450.0,
+    maxDepth: 3,
+    isBuiltIn: true,
+    isTemplate: true,
+    nodes: [
+      {
+        id: "node-cro-pipeline",
+        agentType: "AI_CRO_AGENT",
+        label: "AI CRO Pipeline & Revenue Audit",
+        instructions:
+          "Read CRM deals and revenue data using audit_pipeline_velocity and analyze_revenue_performance to identify top revenue growth opportunities.",
+        allocatedBudgetInr: 80.0,
+        requiresApproval: false,
+        allowedTools: ["audit_pipeline_velocity", "analyze_revenue_performance"],
+        position: { x: 80, y: 180 },
+      },
+      {
+        id: "node-ops-priorities",
+        agentType: "OPERATIONS_AGENT",
+        label: "Operations Daily Priorities",
+        instructions:
+          "Identify daily operational priorities and audit CRM leads using priority_focus_today and analyze_crm_leads_report (sampleLimit <= 10).",
+        allocatedBudgetInr: 70.0,
+        requiresApproval: false,
+        allowedTools: ["priority_focus_today", "analyze_crm_leads_report"],
+        position: { x: 340, y: 60 },
+      },
+      {
+        id: "node-sup-health",
+        agentType: "SUPPORT_AGENT",
+        label: "Support Customer Discovery & Health",
+        instructions:
+          "First call search_contacts to discover existing customers/leads, then call track_customer_health for a discovered contactId.",
+        allocatedBudgetInr: 70.0,
+        requiresApproval: false,
+        allowedTools: ["search_contacts", "track_customer_health"],
+        position: { x: 340, y: 180 },
+      },
+      {
+        id: "node-mkt-campaign",
+        agentType: "MARKETING_AGENT",
+        label: "Marketing Content & Campaign Brief",
+        instructions:
+          "Call get_recent_marketing_content to inspect existing assets, then call generate_marketing_brief to create a usable growth campaign brief.",
+        allocatedBudgetInr: 80.0,
+        requiresApproval: false,
+        allowedTools: ["get_recent_marketing_content", "generate_marketing_brief"],
+        position: { x: 340, y: 300 },
+      },
+      {
+        id: "node-sales-execution",
+        agentType: "SALES_AGENT",
+        label: "Sales Qualification, Follow-up Tasks & Drafts",
+        instructions:
+          "Call search_contacts to find leads, create 1 real CRM follow-up task with create_task for the top lead, prepare 1 safe draft using draft_whatsapp (do not send live messages), then return final_output.",
+        allocatedBudgetInr: 100.0,
+        requiresApproval: false,
+        allowedTools: ["search_contacts", "create_task", "draft_whatsapp", "draft_revenue_email"],
+        position: { x: 620, y: 180 },
+      },
+      {
+        id: "node-mkt-ad-preview",
+        agentType: "MARKETING_AGENT",
+        label: "Meta Ads Preview (Founder Approval Gate)",
+        instructions:
+          "Prepare a zero-spend Meta Ads campaign preview using mock_ads_simulate (platform: instagram, budgetInr: 250) after Founder Approval.",
+        allocatedBudgetInr: 50.0,
+        requiresApproval: true,
+        allowedTools: ["mock_ads_simulate"],
+        position: { x: 880, y: 180 },
+      },
+    ],
+    edges: [
+      { id: "e-rg-1", source: "node-cro-pipeline", target: "node-ops-priorities", label: "revenue_targets" },
+      { id: "e-rg-2", source: "node-cro-pipeline", target: "node-sup-health", label: "customer_focus" },
+      { id: "e-rg-3", source: "node-cro-pipeline", target: "node-mkt-campaign", label: "growth_brief" },
+      { id: "e-rg-4", source: "node-ops-priorities", target: "node-sales-execution", label: "ops_priorities" },
+      { id: "e-rg-5", source: "node-sup-health", target: "node-sales-execution", label: "health_signals" },
+      { id: "e-rg-6", source: "node-mkt-campaign", target: "node-sales-execution", label: "campaign_brief" },
+      { id: "e-rg-7", source: "node-sales-execution", target: "node-mkt-ad-preview", label: "sales_feedback" },
+    ],
+    createdAt: new Date("2026-11-30T00:00:00Z").toISOString(),
+    updatedAt: new Date("2026-11-30T00:00:00Z").toISOString(),
+  },
   {
     id: "template-lead-reactivation",
     name: "Enterprise Multichannel Lead Reactivation",
@@ -275,9 +367,9 @@ export function validateWorkflowGraph(workflow: {
       const uDepth = depthMap.get(u) || 0;
       if (uDepth > maxDepth) maxDepth = uDepth;
 
-      if (uDepth > 2) {
+      if (uDepth > 4) {
         errors.push(
-          `Maximum delegation depth of 2 exceeded: Node "${nodeMap.get(u)?.label || u}" is at depth ${uDepth} (allowed depth limit: 0 to 2)`
+          `Maximum delegation depth of 4 exceeded: Node "${nodeMap.get(u)?.label || u}" is at depth ${uDepth} (allowed depth limit: 0 to 4)`
         );
       }
 
@@ -375,6 +467,7 @@ export async function saveWorkspaceWorkflow(
     nodes: workflow.nodes,
     edges: workflow.edges,
     isBuiltIn: false,
+    ...(workflow.readOnly ? { readOnly: true } : {}),
     createdAt: now,
     updatedAt: now,
   };
@@ -452,7 +545,9 @@ export async function launchOrchestratedWorkflow(params: {
 }): Promise<{ ok: boolean; run?: unknown; error?: string; validationErrors?: string[] }> {
   const { businessId, userId, workflow, idempotencyKey } = params;
 
-  if (isRevenueWorkflow(workflow)) {
+  const isExplicitMultiNodeDag =
+    workflow.nodes.length > 1 && (workflow.edges?.length ?? 0) > 0;
+  if (!workflow.readOnly && !isExplicitMultiNodeDag && isRevenueWorkflow(workflow)) {
     const started = await startRevenueObjective({
       userId,
       businessId,
@@ -533,6 +628,9 @@ export async function launchOrchestratedWorkflow(params: {
       delegationDepth: 0,
       inputParams: {
         isWorkflowOrchestration: true,
+        readOnlyWorkflow: workflow.readOnly === true,
+        ...(rootNode.allowedTools?.[0] ? { requestedTool: rootNode.allowedTools[0] } : {}),
+        ...(rootNode.allowedTools ? { allowedTools: rootNode.allowedTools } : {}),
         workflowId: workflow.id,
         workflowName: workflow.name,
         stages: validation.stages,
@@ -571,6 +669,8 @@ export async function launchOrchestratedWorkflow(params: {
       stages: validation.stages,
     },
   });
+
+  agentWorker.triggerNow();
 
   return { ok: true, run: rootRun };
 }

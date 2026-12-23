@@ -18,6 +18,15 @@ export interface ActionPolicyMeta {
  * plus sandbox and marketing tools.
  */
 export const ACTION_POLICY_CLASSIFICATION: Record<string, ActionPolicyMeta> = {
+  analyze_crm_leads_report: {
+    name: "analyze_crm_leads_report",
+    category: "insights",
+    riskTier: "TIER_1_LOW",
+    isDestructive: false,
+    isExternalAction: false,
+    isFinancialCommitment: false,
+    requiresStrictApproval: false,
+  },
   // --- CRM & Directory Actions ---
   search_contacts: {
     name: "search_contacts",
@@ -298,6 +307,33 @@ export const ACTION_POLICY_CLASSIFICATION: Record<string, ActionPolicyMeta> = {
     isExternalAction: true,
     isFinancialCommitment: false,
     requiresStrictApproval: true,
+  },
+  send_approved_email: {
+    name: "send_approved_email",
+    category: "comms",
+    riskTier: "TIER_3_EXTERNAL_COMMS",
+    isDestructive: false,
+    isExternalAction: true,
+    isFinancialCommitment: false,
+    requiresStrictApproval: true,
+  },
+  send_approved_whatsapp: {
+    name: "send_approved_whatsapp",
+    category: "comms",
+    riskTier: "TIER_3_EXTERNAL_COMMS",
+    isDestructive: false,
+    isExternalAction: true,
+    isFinancialCommitment: false,
+    requiresStrictApproval: true,
+  },
+  list_calendar_events: {
+    name: "list_calendar_events",
+    category: "crm",
+    riskTier: "TIER_1_LOW",
+    isDestructive: false,
+    isExternalAction: false,
+    isFinancialCommitment: false,
+    requiresStrictApproval: false,
   },
   prioritize_revenue_comms: {
     name: "prioritize_revenue_comms",

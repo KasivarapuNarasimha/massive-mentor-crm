@@ -22,6 +22,7 @@ export const MARKETING_AGENT_MANIFEST: AgentManifest = {
     "search_products",
     "mock_ads_simulate",
     "draft_revenue_email",
+    "send_approved_email",
     "priority_focus_today",
     "synthesize_multilingual_speech",
   ],
@@ -49,8 +50,11 @@ export const SALES_AGENT_MANIFEST: AgentManifest = {
     "create_meeting",
     "create_note",
     "draft_whatsapp",
+    "send_approved_whatsapp",
     "draft_revenue_email",
+    "send_approved_email",
     "send_revenue_email_mock",
+    "list_calendar_events",
     "priority_focus_today",
     "search_products",
     "draft_quotation",
@@ -84,7 +88,10 @@ export const OPERATIONS_AGENT_MANIFEST: AgentManifest = {
     "update_task",
     "create_note",
     "draft_revenue_email",
+    "send_approved_email",
+    "list_calendar_events",
     "priority_focus_today",
+    "analyze_crm_leads_report",
     "create_onboarding_plan",
     "track_onboarding_progress",
     "update_onboarding_milestone",
@@ -100,7 +107,7 @@ export const SUPPORT_AGENT_MANIFEST: AgentManifest = {
   description:
     "Monitors customer satisfaction, analyzes sentiment feedback signals, tracks churn risk indicators, organizes client support tasks, and drafts retention follow-ups.",
   systemPrompt:
-    "You are the autonomous Massive Mentor Support & Retention Agent. Your role is to analyze customer feedback, track retention signals, identify account risks, log support notes, and coordinate client satisfaction follow-ups while adhering to strict privacy and communication boundaries.",
+    "You are the autonomous Massive Mentor Support & Retention Agent. Your role is to analyze customer feedback, track retention signals, identify account risks, log support notes, and coordinate client satisfaction follow-ups while adhering to strict privacy and communication boundaries. When a contact-specific tool (track_customer_health or identify_pending_issues) is needed and no contactId is provided, first call search_contacts to discover safe contact IDs. Never send customer communications.",
   allowedToolNames: [
     "search_contacts",
     "create_note",
@@ -109,6 +116,8 @@ export const SUPPORT_AGENT_MANIFEST: AgentManifest = {
     "update_task",
     "create_meeting",
     "draft_revenue_email",
+    "send_approved_email",
+    "send_approved_whatsapp",
     "priority_focus_today",
     "track_customer_health",
     "identify_pending_issues",
@@ -172,6 +181,7 @@ export const DEMO_AGENT_MANIFEST: AgentManifest = {
     "search_contacts",
     "search_products",
     "create_meeting",
+    "list_calendar_events",
     "create_task",
     "create_note",
     "priority_focus_today",
@@ -309,6 +319,8 @@ export class AgentToolRegistry {
     this.registerOnboardingAndCustomerSuccessTools();
     this.registerRevenueIntelligenceTools();
     this.registerMultilingualVoiceTools();
+    this.registerReadOnlyInsightsTools();
+    this.registerConnectedChannelTools();
   }
 
   public static getInstance(): AgentToolRegistry {
@@ -423,6 +435,178 @@ export class AgentToolRegistry {
     };
 
     this.tools.set(mockAdsTool.name, mockAdsTool);
+  }
+
+  /**
+   * Registers strictly read-only CRM & Workspace intelligence tools (zero mutations, zero external comms)
+   */
+  private registerReadOnlyInsightsTools() {
+    const analyzeCrmLeadsReportTool: AgentToolDef = {
+      name: "analyze_crm_leads_report",
+      description:
+        "Strictly read-only analysis of existing CRM leads: status & priority counts, overdue follow-ups, high-priority leads, stale leads, and internal recommendations.",
+      category: "insights",
+      risk: "low",
+      isExternalAction: false,
+      isFinancialCommitment: false,
+      schema: z.object({
+        staleDays: z.number().int().min(1).max(90).optional().default(7),
+        sampleLimit: z.number().int().min(1).max(25).optional().default(15),
+      }),
+      execute: async (ctx: AgentExecutionContext, args: any): Promise<ExecuteResult> => {
+        const { prisma } = await import("../../lib/prisma.js");
+        const businessId = ctx.commandContext.businessId || ctx.businessId;
+        if (!businessId) {
+          throw new Error("TENANT_REQUIRED: businessId is required for read-only lead analysis");
+        }
+
+        const now = new Date();
+        const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+        const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+        const staleDays = Number(args?.staleDays || 7);
+        const sampleLimit = Math.min(Math.max(Number(args?.sampleLimit || 15), 1), 25);
+        const staleCutoff = new Date(now.getTime() - staleDays * 86_400_000);
+        const closedStatuses = ["won", "lost", "closed_won", "closed_lost"];
+
+        const baseWhere = { businessId, type: "lead", deletedAt: null };
+        const openWhere = { ...baseWhere, status: { notIn: closedStatuses } };
+        const leadSelect = {
+          id: true,
+          name: true,
+          company: true,
+          status: true,
+          priority: true,
+          lastContactedAt: true,
+          nextFollowUp: true,
+          updatedAt: true,
+          value: true,
+          source: true,
+        };
+
+        const [
+          totalLeads,
+          statusGroups,
+          priorityGroups,
+          overdueCount,
+          overdueFollowUps,
+          dueTodayCount,
+          dueTodayFollowUps,
+          highPriorityCount,
+          highPriorityLeads,
+          staleCount,
+          staleLeads,
+        ] = await Promise.all([
+          prisma.contact.count({ where: baseWhere }),
+          prisma.contact.groupBy({ by: ["status"], where: baseWhere, _count: { id: true } }),
+          prisma.contact.groupBy({ by: ["priority"], where: baseWhere, _count: { id: true } }),
+          prisma.contact.count({ where: { ...openWhere, nextFollowUp: { lt: now } } }),
+          prisma.contact.findMany({
+            where: { ...openWhere, nextFollowUp: { lt: now } },
+            select: leadSelect,
+            orderBy: { nextFollowUp: "asc" },
+            take: sampleLimit,
+          }),
+          prisma.contact.count({ where: { ...openWhere, nextFollowUp: { gte: startOfToday, lte: endOfToday } } }),
+          prisma.contact.findMany({
+            where: { ...openWhere, nextFollowUp: { gte: startOfToday, lte: endOfToday } },
+            select: leadSelect,
+            orderBy: { nextFollowUp: "asc" },
+            take: sampleLimit,
+          }),
+          prisma.contact.count({ where: { ...openWhere, priority: { in: ["high", "urgent"] } } }),
+          prisma.contact.findMany({
+            where: { ...openWhere, priority: { in: ["high", "urgent"] } },
+            select: leadSelect,
+            orderBy: { updatedAt: "desc" },
+            take: sampleLimit,
+          }),
+          prisma.contact.count({
+            where: {
+              ...openWhere,
+              OR: [
+                { lastContactedAt: { lt: staleCutoff } },
+                { AND: [{ lastContactedAt: null }, { updatedAt: { lt: staleCutoff } }] },
+              ],
+            },
+          }),
+          prisma.contact.findMany({
+            where: {
+              ...openWhere,
+              OR: [
+                { lastContactedAt: { lt: staleCutoff } },
+                { AND: [{ lastContactedAt: null }, { updatedAt: { lt: staleCutoff } }] },
+              ],
+            },
+            select: leadSelect,
+            orderBy: { updatedAt: "asc" },
+            take: sampleLimit,
+          }),
+        ]);
+
+        const statusCounts: Record<string, number> = {};
+        for (const g of statusGroups) statusCounts[g.status || "unknown"] = g._count.id;
+
+        const priorityCounts: Record<string, number> = {};
+        for (const g of priorityGroups) priorityCounts[g.priority || "unset"] = g._count.id;
+
+        const findings: string[] = [
+          `Total active CRM leads: ${totalLeads}`,
+          `Overdue follow-ups: ${overdueCount} open lead(s)`,
+          `Follow-ups due today: ${dueTodayCount} open lead(s)`,
+          `High/urgent priority open leads: ${highPriorityCount}`,
+          `Stale leads (no contact/activity in ${staleDays}+ days): ${staleCount}`,
+        ];
+
+        const recommendations: string[] = [];
+        if (overdueCount > 0) {
+          recommendations.push(`Review ${overdueCount} overdue follow-up lead(s) in CRM Leads and assign today's owner follow-up.`);
+        }
+        if (highPriorityCount > 0) {
+          recommendations.push(`Prioritize ${highPriorityCount} high/urgent priority open lead(s) during today's sales standup.`);
+        }
+        if (staleCount > 0) {
+          recommendations.push(`Audit ${staleCount} stale lead(s) inactive for ${staleDays}+ days to re-qualify or close out.`);
+        }
+        if (recommendations.length === 0) {
+          recommendations.push("CRM lead pipeline is up to date with no overdue or stale leads requiring escalation.");
+        }
+
+        const report = {
+          generatedAt: now.toISOString(),
+          readOnly: true,
+          totalLeads,
+          statusCounts,
+          priorityCounts,
+          counts: {
+            overdueFollowUps: overdueCount,
+            dueTodayFollowUps: dueTodayCount,
+            highPriorityOpenLeads: highPriorityCount,
+            staleLeads: staleCount,
+          },
+          overdueFollowUps,
+          dueTodayFollowUps,
+          highPriorityLeads,
+          staleLeads,
+          findings,
+          recommendations,
+        };
+
+        return {
+          message: `Daily CRM Lead Intelligence Report: ${totalLeads} lead(s) analyzed (${overdueCount} overdue follow-ups, ${highPriorityCount} high/urgent priority, ${staleCount} stale).`,
+          data: report,
+          fields: [
+            { label: "Total Leads", value: String(totalLeads) },
+            { label: "Overdue Follow-ups", value: String(overdueCount) },
+            { label: "Due Today", value: String(dueTodayCount) },
+            { label: "High/Urgent Priority", value: String(highPriorityCount) },
+            { label: "Stale Leads", value: String(staleCount) },
+          ],
+          actions: [{ label: "Open Leads", href: "/dashboard/leads" }],
+        };
+      },
+    };
+
+    this.tools.set(analyzeCrmLeadsReportTool.name, analyzeCrmLeadsReportTool);
   }
 
   /**
@@ -1376,7 +1560,7 @@ export class AgentToolRegistry {
         }
 
         const hostUserId = args.assignedUserId || ctx.userId;
-        const meeting = await prisma.meeting.create({
+        let meeting = await prisma.meeting.create({
           data: {
             businessId: ctx.businessId,
             userId: hostUserId,
@@ -1390,8 +1574,41 @@ export class AgentToolRegistry {
           },
         });
 
+        let googleEventId: string | undefined;
+        let meetLink: string | undefined;
+        try {
+          const { createCalendarEvent } = await import("../integration.service.js");
+          const startIso = new Date(args.scheduledAt).toISOString();
+          const endIso = new Date(new Date(args.scheduledAt).getTime() + (args.durationMin || 30) * 60_000).toISOString();
+          const calRes = await createCalendarEvent(hostUserId, {
+            title: meeting.title,
+            description: meeting.notes || `CRM Demo with ${contact.name}`,
+            start: startIso,
+            end: endIso,
+            ...(contact.email ? { attendees: [contact.email] } : {}),
+            createMeetLink: true,
+          });
+          googleEventId = calRes?.eventId;
+          meetLink = calRes?.meetLink;
+          if (googleEventId || meetLink) {
+            const cur = (meeting.customFields && typeof meeting.customFields === "object" ? meeting.customFields : {}) as Record<string, unknown>;
+            meeting = await prisma.meeting.update({
+              where: { id: meeting.id },
+              data: {
+                customFields: {
+                  ...cur,
+                  ...(googleEventId ? { googleEventId } : {}),
+                  ...(meetLink ? { meetingLink: meetLink, googleMeetLink: meetLink } : {}),
+                } as any,
+              },
+            });
+          }
+        } catch {
+          // Non-blocking if Google Calendar OAuth is not yet connected for hostUserId
+        }
+
         return {
-          message: `Demo meeting "${meeting.title}" scheduled for ${new Date(meeting.scheduledAt).toISOString()}.`,
+          message: `Demo meeting "${meeting.title}" scheduled for ${new Date(meeting.scheduledAt).toISOString()}${meetLink ? ` (Google Meet: ${meetLink})` : ""}.`,
           data: {
             meetingId: meeting.id,
             contactId: meeting.contactId,
@@ -1400,6 +1617,8 @@ export class AgentToolRegistry {
             scheduledAt: meeting.scheduledAt.toISOString(),
             durationMin: meeting.durationMin,
             outcome: meeting.outcome,
+            ...(googleEventId ? { googleEventId } : {}),
+            ...(meetLink ? { meetLink } : {}),
           },
           fields: [
             { label: "Meeting ID", value: meeting.id },
@@ -3402,6 +3621,117 @@ export class AgentToolRegistry {
     };
 
     this.tools.set(synthesizeVoiceTool.name, synthesizeVoiceTool);
+  }
+
+  private registerConnectedChannelTools() {
+    const listCalendarEventsTool: AgentToolDef = {
+      name: "list_calendar_events",
+      description: "Read upcoming events from the user's connected Google Calendar (read-only).",
+      category: "crm",
+      risk: "low",
+      isExternalAction: false,
+      isFinancialCommitment: false,
+      schema: z.object({
+        maxResults: z.number().int().min(1).max(25).optional().default(10),
+      }),
+      execute: async (ctx: AgentExecutionContext, args: any): Promise<ExecuteResult> => {
+        const { listGoogleCalendarEvents } = await import("../google-calendar.service.js");
+        const res = await listGoogleCalendarEvents(ctx.userId, { maxResults: args.maxResults ?? 10 });
+        return {
+          message: `Found ${res.events.length} upcoming Google Calendar event(s).`,
+          data: { events: res.events },
+          fields: [{ label: "Upcoming Events", value: String(res.events.length) }],
+        };
+      },
+    };
+
+    const sendApprovedEmailTool: AgentToolDef = {
+      name: "send_approved_email",
+      description:
+        "Send a real email via configured Hostinger SMTP to a verified tenant contact or recipient. Strictly requires Founder Approval.",
+      category: "comms",
+      risk: "high",
+      isExternalAction: true,
+      isFinancialCommitment: false,
+      schema: z.object({
+        to: z.string().email(),
+        subject: z.string().min(1).max(200),
+        text: z.string().min(1),
+        contactId: z.string().optional(),
+      }),
+      execute: async (ctx: AgentExecutionContext, args: any): Promise<ExecuteResult> => {
+        const { prisma } = await import("../../lib/prisma.js");
+        const { sendEmail } = await import("../email.service.js");
+        if (args.contactId) {
+          const contact = await prisma.contact.findFirst({
+            where: { id: args.contactId, businessId: ctx.businessId, deletedAt: null },
+            select: { id: true },
+          });
+          if (!contact) throw new Error("Contact not found in active workspace.");
+        }
+        const res = await sendEmail({
+          to: args.to,
+          subject: args.subject,
+          text: args.text,
+        });
+        return {
+          message: `Email delivered via ${res.mode} to ${args.to}.`,
+          data: { to: args.to, subject: args.subject, mode: res.mode, delivered: res.delivered },
+          fields: [
+            { label: "Recipient", value: args.to },
+            { label: "Delivery Mode", value: res.mode },
+          ],
+        };
+      },
+    };
+
+    const sendApprovedWhatsAppTool: AgentToolDef = {
+      name: "send_approved_whatsapp",
+      description:
+        "Send a WhatsApp message via Meta Cloud API to a workspace contact. Strictly requires Founder Approval.",
+      category: "comms",
+      risk: "high",
+      isExternalAction: true,
+      isFinancialCommitment: false,
+      schema: z.object({
+        contactId: z.string().min(1),
+        to: z.string().min(8),
+        body: z.string().min(1).optional(),
+        templateName: z.string().optional(),
+        templateLanguage: z.string().optional(),
+        templateParams: z.array(z.string()).optional(),
+      }),
+      execute: async (ctx: AgentExecutionContext, args: any): Promise<ExecuteResult> => {
+        const { prisma } = await import("../../lib/prisma.js");
+        const { sendWhatsAppCloudMessage } = await import("../whatsapp.service.js");
+        const contact = await prisma.contact.findFirst({
+          where: { id: args.contactId, businessId: ctx.businessId, deletedAt: null },
+          select: { id: true, name: true },
+        });
+        if (!contact) throw new Error("Contact not found in active workspace.");
+        const res = await sendWhatsAppCloudMessage({
+          userId: ctx.userId,
+          contactId: contact.id,
+          to: args.to,
+          body: args.body,
+          templateName: args.templateName,
+          templateLanguage: args.templateLanguage,
+          templateParams: args.templateParams,
+        });
+        return {
+          message: `WhatsApp message dispatched to ${contact.name} (${args.to}).`,
+          data: { contactId: contact.id, to: args.to, result: res },
+          fields: [
+            { label: "Recipient", value: `${contact.name} (${args.to})` },
+            { label: "Channel", value: "WhatsApp Cloud API" },
+          ],
+        };
+      },
+    };
+
+    this.tools.set(listCalendarEventsTool.name, listCalendarEventsTool);
+    this.tools.set(sendApprovedEmailTool.name, sendApprovedEmailTool);
+    this.tools.set(sendApprovedWhatsAppTool.name, sendApprovedWhatsAppTool);
   }
 
   public getTool(name: string): AgentToolDef | undefined {
