@@ -749,17 +749,13 @@ export async function sendCsatRequest(userId: string, conversationId: string) {
     );
   }
 
-  try {
-    await sendWhatsAppCloudMessage({
-      userId,
-      to: conv.phone,
-      body,
-      contactId: conv.contactId || undefined,
-      lastInboundAt: conv.lastInboundAt,
-    });
-  } catch (err) {
-    throw err;
-  }
+  await sendWhatsAppCloudMessage({
+    userId,
+    to: conv.phone,
+    body,
+    contactId: conv.contactId || undefined,
+    lastInboundAt: conv.lastInboundAt,
+  });
 
   await prisma.whatsAppConversation.update({
     where: { id: conversationId },

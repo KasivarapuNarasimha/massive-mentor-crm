@@ -147,7 +147,13 @@ export default function WorkforceCommandCenterPage() {
       if (!token) return;
       const res = await api.getAgentChatConversation(convId, token);
       if (res.success && res.data?.conversation) {
-        const c = res.data.conversation as any;
+        const c = res.data.conversation as {
+          id: string;
+          messages?: unknown[];
+          currentPlan?: unknown;
+          mode?: string;
+          selectedAgents?: string[];
+        };
         setActiveConvId(c.id);
         setMessages((c.messages || []) as ChatMessage[]);
         setCurrentPlan((c.currentPlan as ExecutionPlan) || null);
@@ -214,7 +220,7 @@ export default function WorkforceCommandCenterPage() {
           toast.error(created.error || "Could not start conversation");
           return;
         }
-        convId = String((created.data.conversation as any).id);
+        convId = String((created.data.conversation as { id: string }).id);
         setActiveConvId(convId);
       }
 

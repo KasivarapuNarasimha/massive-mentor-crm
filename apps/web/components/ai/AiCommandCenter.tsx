@@ -54,9 +54,11 @@ export function AiCommandCenter() {
 
   useEffect(() => {
     if (token) {
-      const client = api as any;
+      const client = api as unknown as {
+        getVoiceConfig?: (t: string) => Promise<{ success?: boolean; data?: { provider?: string } }>;
+      };
       if (typeof client.getVoiceConfig === "function") {
-        client.getVoiceConfig(token).then((res: any) => {
+        client.getVoiceConfig(token).then((res) => {
           if (res?.success && res.data?.provider) {
             setVoiceProvider(res.data.provider);
           }
@@ -75,7 +77,15 @@ export function AiCommandCenter() {
       setIsSynthesizing(true);
       try {
         const targetLang = lang || (selectedLanguage === "auto" ? "en" : selectedLanguage);
-        const client = api as any;
+        const client = api as unknown as {
+          synthesizeVoice?: (
+            payload: { text: string; language: string; format: string },
+            t: string
+          ) => Promise<{
+            success: boolean;
+            data?: { audioBase64?: string; contentType?: string; language: string };
+          }>;
+        };
         const res = typeof client.synthesizeVoice === "function"
           ? await client.synthesizeVoice({ text, language: targetLang, format: "json" }, token)
           : { success: false };
@@ -146,7 +156,27 @@ export function AiCommandCenter() {
           setBusy(true);
           try {
             toast.message("Transcribing with ElevenLabs Scribe...");
-            const client = api as any;
+            const client = api as unknown as {
+              processVoiceInteraction?: (
+                payload: {
+                  audioBase64: string;
+                  mimeType: string;
+                  preferredLanguage?: string;
+                  returnAudio: boolean;
+                },
+                t: string
+              ) => Promise<{
+                success: boolean;
+                error?: string;
+                data?: {
+                  transcript?: string;
+                  responseText: string;
+                  audioBase64?: string;
+                  audioContentType?: string;
+                  language: string;
+                };
+              }>;
+            };
             const res = typeof client.processVoiceInteraction === "function"
               ? await client.processVoiceInteraction(
                   {

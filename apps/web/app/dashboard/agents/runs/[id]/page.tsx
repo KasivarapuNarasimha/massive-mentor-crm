@@ -722,10 +722,10 @@ export default function AgentLiveRunViewPage({
 
         {/* Mission Team & Consolidated Business Report (for Multi-Agent DAG Workflows) */}
         {Boolean((run.inputParams as Record<string, unknown> | null)?.isWorkflowOrchestration) && (() => {
-          const inp = (run.inputParams as Record<string, any>) || {};
+          const inp = (run.inputParams as Record<string, unknown>) || {};
           const nodes = Array.isArray(inp.nodes) ? (inp.nodes as Array<{ id: string; agentType: string; label: string }>) : [];
           const dagState = (inp.dagState as { nodeStates?: Record<string, string>; nodeRunIds?: Record<string, string>; completedNodeIds?: string[]; failedNodeIds?: string[] }) || {};
-          const outRes = (run.outputResult as Record<string, any>) || {};
+          const outRes = (run.outputResult as Record<string, unknown>) || {};
           const consolidated = outRes.consolidatedReport as {
             missionTitle?: string;
             executiveSummary?: string;

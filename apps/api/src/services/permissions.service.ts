@@ -465,9 +465,14 @@ export async function getMemberModuleKeys(
     }),
     prisma.business.findUnique({
       where: { id: bid },
-      select: { settings: true },
+      select: { settings: true, ownerUserId: true },
     }),
   ]);
+  // Fail closed across tenants: if user has no BusinessMember row and does not own this business,
+  // never synthesize role-based module keys for a foreign workspace.
+  if (!member && biz?.ownerUserId !== userId) {
+    return [];
+  }
   const role = member?.role || user.role || "sales_executive";
   const parsed = parseMemberPermissions(member?.permissions);
   const memberCustomized = !!parsed.customized;

@@ -36,7 +36,11 @@ export function isCustomerWindowOpen(
 /** Sanitize file names for WhatsApp Cloud API upload */
 export function sanitizeFileName(name: string, fallback = "document.pdf"): string {
   if (!name || typeof name !== "string") return fallback;
-  const cleaned = name.replace(/[\x00-\x1F\x7F<>:"/\\|?*]/g, "_").trim();
+  const noCtrl = Array.from(name, (ch) => {
+    const code = ch.charCodeAt(0);
+    return code <= 0x1f || code === 0x7f ? "_" : ch;
+  }).join("");
+  const cleaned = noCtrl.replace(/[<>:"/\\|?*]/g, "_").trim();
   return cleaned.slice(0, 100) || fallback;
 }
 

@@ -60,3 +60,12 @@ apps/mobile/ios/DerivedData/
 /*.py
 /storage/
 /tmp/
+apps/api/.env.bak-*
+**/.env.bak-*
+/deployment-proposals/
+/deploy/releases/
+*.mmbak
+*.dump
+__pycache__/
+*.pyc
+ai-workforce-release-*

@@ -346,15 +346,16 @@ export default function MeetingsPage() {
   const openEdit = (meeting: Meeting) => {
     setEditingMeeting(meeting);
     if (meeting.contact) {
+      const contactExtra = meeting.contact as { phone?: string | null; email?: string | null };
       setSelectedLead({
         id: meeting.contact.id,
         name: meeting.contact.name,
         company: meeting.contact.company,
-        phone: (meeting.contact as any).phone,
-        email: (meeting.contact as any).email,
+        phone: contactExtra.phone ?? undefined,
+        email: contactExtra.email ?? undefined,
         type: meeting.contact.type,
       });
-      setWhatsAppPhone((meeting.contact as any).phone || "");
+      setWhatsAppPhone(contactExtra.phone || "");
     } else if (meeting.contactId) {
       setSelectedLead({
         id: meeting.contactId,
@@ -367,7 +368,7 @@ export default function MeetingsPage() {
     }
     setLeadError(null);
     setAssignedUserId(meeting.userId || currentUser?.id || "");
-    setMeetingLink(String((meeting.customFields as any)?.meetingLink || ""));
+    setMeetingLink(String((meeting.customFields as Record<string, unknown> | null)?.meetingLink || ""));
     setSendWhatsApp(false);
     setIsManualMessageEdit(false);
     setWhatsAppSendState("idle");
@@ -545,9 +546,9 @@ export default function MeetingsPage() {
           setWhatsAppError(msg);
           toast.warning(`Meeting saved, but WhatsApp confirmation failed: ${msg}`);
         }
-      } catch (waErr: any) {
+      } catch (waErr: unknown) {
         setWhatsAppSendState("failed");
-        const msg = waErr?.message || "WhatsApp dispatch error";
+        const msg = waErr instanceof Error ? waErr.message : "WhatsApp dispatch error";
         setWhatsAppError(msg);
         toast.warning(`Meeting saved, but WhatsApp confirmation failed: ${msg}`);
       }
@@ -628,10 +629,11 @@ export default function MeetingsPage() {
         setWhatsAppError(waRes.error || "Retry failed");
         toast.error(`WhatsApp retry failed: ${waRes.error || "Unknown error"}`);
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       setWhatsAppSendState("failed");
-      setWhatsAppError(err?.message || "Retry error");
-      toast.error(`WhatsApp retry failed: ${err?.message || "Unknown error"}`);
+      const msg = err instanceof Error ? err.message : "Retry error";
+      setWhatsAppError(msg);
+      toast.error(`WhatsApp retry failed: ${msg}`);
     } finally {
       setIsRetryingWhatsApp(false);
     }

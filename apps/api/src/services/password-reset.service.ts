@@ -59,7 +59,7 @@ function portalLabel(portal: ResetPortal): string {
 export class PasswordResetEmailError extends Error {
   constructor(
     message: string,
-    public readonly code: "SMTP_NOT_CONFIGURED" | "SMTP_SEND_FAILED" | "TOKEN_CREATE_FAILED"
+    public readonly code: "SMTP_NOT_CONFIGURED" | "SMTP_AUTH_FAILED" | "SMTP_SEND_FAILED" | "TOKEN_CREATE_FAILED"
   ) {
     super(message);
     this.name = "PasswordResetEmailError";
@@ -203,11 +203,14 @@ export async function requestPasswordReset(opts: {
       .catch(() => undefined);
 
     const isConfig = /not configured|SMTP_HOST|SMTP_USER|SMTP_PASS/i.test(msg);
+    const isAuth = /SMTP_AUTH_FAILED|authentication rejected|535\b|EAUTH/i.test(msg);
     throw new PasswordResetEmailError(
       isConfig
         ? "Email is not configured on the server. Please contact support or your administrator."
+        : isAuth
+        ? "Email server authentication failed. Please contact your administrator."
         : "We could not send the reset email. Please try again in a few minutes or contact support.",
-      isConfig ? "SMTP_NOT_CONFIGURED" : "SMTP_SEND_FAILED"
+      isConfig ? "SMTP_NOT_CONFIGURED" : isAuth ? "SMTP_AUTH_FAILED" : "SMTP_SEND_FAILED"
     );
   }
 
