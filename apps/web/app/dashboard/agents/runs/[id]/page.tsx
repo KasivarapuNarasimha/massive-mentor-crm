@@ -720,6 +720,122 @@ export default function AgentLiveRunViewPage({
           </div>
         )}
 
+        {/* Mission Team & Consolidated Business Report (for Multi-Agent DAG Workflows) */}
+        {Boolean((run.inputParams as Record<string, unknown> | null)?.isWorkflowOrchestration) && (() => {
+          const inp = (run.inputParams as Record<string, any>) || {};
+          const nodes = Array.isArray(inp.nodes) ? (inp.nodes as Array<{ id: string; agentType: string; label: string }>) : [];
+          const dagState = (inp.dagState as { nodeStates?: Record<string, string>; nodeRunIds?: Record<string, string>; completedNodeIds?: string[]; failedNodeIds?: string[] }) || {};
+          const outRes = (run.outputResult as Record<string, any>) || {};
+          const consolidated = outRes.consolidatedReport as {
+            missionTitle?: string;
+            executiveSummary?: string;
+            metrics?: { totalAgents?: number; completedAgents?: number; failedAgents?: number; toolsExecutedCount?: number; tasksCreatedCount?: number; draftsPreparedCount?: number };
+            agentSummaries?: Array<{ nodeId: string; label: string; agentType: string; childRunId: string | null; status: string; summary: string; error?: string | null; toolsExecuted?: Array<{ toolName: string; status: string; executionMode?: string | null; summary: string }> }>;
+            externalDependencies?: string[];
+          } | undefined;
+          const childMap = new Map((tree?.childRuns || []).map((c) => [c.id, c]));
+
+          return (
+            <div className="rounded-2xl border border-indigo-200 bg-white p-5 sm:p-6 space-y-4 shadow-xs">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-indigo-600">
+                    Multi-Agent Mission Progress
+                  </div>
+                  <h3 className="text-base font-semibold text-slate-900">
+                    {String(inp.workflowName || run.goal)}
+                  </h3>
+                </div>
+                <div className="text-xs font-medium text-slate-600">
+                  {dagState.completedNodeIds?.length || 0} / {nodes.length} specialists completed
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {nodes.map((node) => {
+                  const nodeStatus = dagState.nodeStates?.[node.id] || "PENDING";
+                  const childId = dagState.nodeRunIds?.[node.id];
+                  const childRun = childId ? childMap.get(childId) : undefined;
+                  const summaryObj = consolidated?.agentSummaries?.find((a) => a.nodeId === node.id);
+                  const tools = summaryObj?.toolsExecuted || (childRun?.steps || []).filter((s) => Boolean(s.toolName)).map((s) => ({
+                    toolName: s.toolName || "",
+                    status: s.status,
+                    executionMode: null as string | null,
+                    summary: s.summary,
+                  }));
+
+                  return (
+                    <div key={node.id} className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-slate-900 truncate">{node.label}</div>
+                          <div className="text-[11px] font-mono text-slate-500">{node.agentType}</div>
+                        </div>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                          nodeStatus === "COMPLETED"
+                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                            : nodeStatus === "FAILED" || nodeStatus === "CANCELLED"
+                              ? "bg-rose-50 text-rose-700 border-rose-200"
+                              : nodeStatus === "WAITING_FOR_APPROVAL"
+                                ? "bg-amber-50 text-amber-800 border-amber-200"
+                                : "bg-slate-100 text-slate-700 border-slate-200"
+                        }`}>
+                          {nodeStatus}
+                        </span>
+                      </div>
+
+                      {tools.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {tools.map((t, idx) => (
+                            <span key={idx} className="px-2 py-0.5 rounded bg-white border border-slate-200 text-[10px] font-mono text-slate-700">
+                              {t.toolName}{t.executionMode ? ` [${t.executionMode}]` : ""} ({t.status})
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {summaryObj?.summary && (
+                        <p className="text-xs text-slate-700 leading-relaxed line-clamp-3">{summaryObj.summary}</p>
+                      )}
+                      {summaryObj?.error && (
+                        <p className="text-xs text-rose-700 font-medium">{summaryObj.error}</p>
+                      )}
+                      {childId && (
+                        <Link href={`/dashboard/agents/runs/${childId}`} className="inline-block text-[11px] font-medium text-indigo-600 hover:underline">
+                          Inspect specialist run →
+                        </Link>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {consolidated && (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 space-y-2.5">
+                  <div className="text-xs font-semibold text-emerald-900 uppercase tracking-wider">
+                    Consolidated Business Report
+                  </div>
+                  <p className="text-sm text-slate-900 font-medium">{consolidated.executiveSummary}</p>
+                  {consolidated.metrics && (
+                    <div className="flex flex-wrap gap-3 text-xs text-slate-700">
+                      <span>Tools executed: <strong>{consolidated.metrics.toolsExecutedCount ?? 0}</strong></span>
+                      <span>CRM tasks created: <strong>{consolidated.metrics.tasksCreatedCount ?? 0}</strong></span>
+                      <span>Drafts prepared: <strong>{consolidated.metrics.draftsPreparedCount ?? 0}</strong></span>
+                    </div>
+                  )}
+                  {Array.isArray(consolidated.externalDependencies) && consolidated.externalDependencies.length > 0 && (
+                    <ul className="list-disc list-inside text-[11px] text-slate-600 space-y-0.5 pt-1 border-t border-emerald-200/70">
+                      {consolidated.externalDependencies.map((dep, i) => (
+                        <li key={i}>{dep}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
         {/* Final Results Card */}
         {(run.status === "COMPLETED" || run.status === "FAILED") && Boolean(run.outputResult) && (
           <AiFinalOutputCard

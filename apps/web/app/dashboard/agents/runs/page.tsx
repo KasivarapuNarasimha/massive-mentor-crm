@@ -14,6 +14,7 @@ export default function AgentRunsHistoryPage() {
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<string>("");
   const [typeFilter, setTypeFilter] = useState<string>("");
+  const [searchQuery, setSearchQuery] = useState<string>("");
   const [page, setPage] = useState(1);
   const [actionInProgress, setActionInProgress] = useState<string | null>(null);
 
@@ -92,211 +93,227 @@ export default function AgentRunsHistoryPage() {
     }
   };
 
+  const visibleRuns = runs.filter((r) => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    return r.goal.toLowerCase().includes(q) || r.agentType.toLowerCase().includes(q);
+  });
+
   return (
-    <div className="min-h-screen bg-slate-900 text-slate-100 p-6 sm:p-8 space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-5">
-        <div>
-          <div className="flex items-center gap-2 text-xs text-slate-400 mb-1">
-            <Link href="/dashboard/agents" className="hover:text-slate-200">
-              Agent Control Center
-            </Link>
-            <span>/</span>
-            <span className="text-slate-200">Execution History</span>
+    <div className="min-h-screen bg-white text-slate-900 p-6 sm:p-8 space-y-6">
+      <div className="max-w-6xl mx-auto space-y-6">
+        {/* Header */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-5">
+          <div>
+            <div className="flex items-center gap-2 text-xs text-slate-500 mb-1">
+              <Link href="/dashboard/agents" className="hover:text-slate-900">
+                AI Assistants
+              </Link>
+              <span>/</span>
+              <span className="text-slate-900 font-medium">Tasks &amp; Execution History</span>
+            </div>
+            <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Tasks &amp; Execution History</h1>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Review all AI tasks, progress steps, spending, and outcomes. Click Inspect on any task to see full results or retry failed runs.
+            </p>
           </div>
-          <h1 className="text-2xl font-bold text-white tracking-tight">Agent Execution History</h1>
-          <p className="text-xs text-slate-400 mt-0.5">
-            Full durable log of autonomous runs, status checkpoints, financial consumption, and tool audits.
-          </p>
-        </div>
 
-        <Link
-          href="/dashboard/agents"
-          className="px-4 py-2 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white transition shrink-0"
-        >
-          + Launch New Agent
-        </Link>
-      </div>
-
-      {/* Filters Bar */}
-      <div className="flex flex-wrap items-center gap-4 bg-slate-800/40 border border-slate-800 p-4 rounded-xl">
-        <div className="flex items-center gap-2 text-xs text-slate-400">
-          <span>Status:</span>
-          <select
-            value={statusFilter}
-            onChange={(e) => {
-              setStatusFilter(e.target.value);
-              setPage(1);
-            }}
-            className="bg-slate-900 border border-slate-700 text-slate-200 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:border-indigo-500"
+          <Link
+            href="/dashboard/agents"
+            className="px-4 py-2 text-xs font-semibold rounded-lg bg-slate-900 hover:bg-slate-800 text-white transition shrink-0 self-start sm:self-auto"
           >
-            <option value="">All Statuses</option>
-            <option value="QUEUED">QUEUED</option>
-            <option value="RUNNING">RUNNING</option>
-            <option value="WAITING_FOR_APPROVAL">WAITING_FOR_APPROVAL</option>
-            <option value="PAUSED">PAUSED</option>
-            <option value="COMPLETED">COMPLETED</option>
-            <option value="FAILED">FAILED</option>
-            <option value="CANCELLED">CANCELLED</option>
-          </select>
+            + Assign New Task
+          </Link>
         </div>
 
-        <div className="flex items-center gap-2 text-xs text-slate-400">
-          <span>Agent Fleet:</span>
-          <select
-            value={typeFilter}
-            onChange={(e) => {
-              setTypeFilter(e.target.value);
-              setPage(1);
-            }}
-            className="bg-slate-900 border border-slate-700 text-slate-200 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:border-indigo-500"
-          >
-            <option value="">All Agents</option>
-            <option value="MARKETING_AGENT">Marketing Agent</option>
-            <option value="SALES_AGENT">Sales Agent</option>
-            <option value="OPERATIONS_AGENT">Operations Agent</option>
-            <option value="SUPPORT_AGENT">Support Agent</option>
-          </select>
-        </div>
+        {/* Filters Bar */}
+        <div className="flex flex-wrap items-center gap-3 bg-slate-50 border border-slate-200 p-4 rounded-xl">
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search by task goal or assistant..."
+            className="w-full sm:w-64 bg-white border border-slate-200 text-slate-900 placeholder:text-slate-400 rounded-lg px-3 py-1.5 text-xs focus:outline-none focus:border-slate-400"
+          />
 
-        <div className="ml-auto text-xs text-slate-400">
-          Total Runs: <span className="font-semibold text-slate-200">{total}</span>
-        </div>
-      </div>
-
-      {/* Runs Table */}
-      <div className="rounded-xl border border-slate-800 bg-slate-800/30 overflow-hidden">
-        {loading ? (
-          <div className="p-12 text-center text-sm text-slate-400">Loading history...</div>
-        ) : runs.length === 0 ? (
-          <div className="p-12 text-center text-sm text-slate-400">
-            No agent runs match the selected filters.
+          <div className="flex items-center gap-2 text-xs text-slate-600">
+            <span>Status:</span>
+            <select
+              value={statusFilter}
+              onChange={(e) => {
+                setStatusFilter(e.target.value);
+                setPage(1);
+              }}
+              className="bg-white border border-slate-200 text-slate-800 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:border-slate-400"
+            >
+              <option value="">All Statuses</option>
+              <option value="QUEUED">Queued</option>
+              <option value="RUNNING">In Progress</option>
+              <option value="WAITING_FOR_APPROVAL">Needs Approval</option>
+              <option value="PAUSED">Paused</option>
+              <option value="COMPLETED">Completed</option>
+              <option value="FAILED">Needs Attention</option>
+              <option value="CANCELLED">Stopped</option>
+            </select>
           </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-slate-800/60 text-xs uppercase text-slate-400 border-b border-slate-800">
-                <tr>
-                  <th className="px-5 py-3.5 font-medium">Goal & Agent</th>
-                  <th className="px-5 py-3.5 font-medium">Status</th>
-                  <th className="px-5 py-3.5 font-medium">Steps</th>
-                  <th className="px-5 py-3.5 font-medium">Spend (₹)</th>
-                  <th className="px-5 py-3.5 font-medium">Created</th>
-                  <th className="px-5 py-3.5 font-medium text-right">Controls</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800 text-slate-300">
-                {runs.map((r) => (
-                  <tr key={r.id} className="hover:bg-slate-800/40 transition">
-                    <td className="px-5 py-4 max-w-sm">
-                      <Link
-                        href={`/dashboard/agents/runs/${r.id}`}
-                        className="font-medium text-white hover:text-indigo-400 transition block truncate"
-                      >
-                        {r.goal}
-                      </Link>
-                      <div className="flex items-center gap-2 mt-1">
-                        <span className="text-xs text-slate-400 font-mono">{r.agentType}</span>
-                        <span className="text-slate-600">•</span>
-                        <span className="text-xs text-slate-500 font-mono truncate max-w-[120px]">
-                          {r.id}
-                        </span>
-                      </div>
-                      {r.failureReason && (
-                        <div className="mt-1 text-xs text-rose-400 truncate max-w-sm">
-                          Reason: {r.failureReason}
-                        </div>
-                      )}
-                    </td>
-                    <td className="px-5 py-4 whitespace-nowrap">
-                      <span
-                        className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${
-                          r.status === "RUNNING"
-                            ? "bg-indigo-500/10 text-indigo-400 border border-indigo-500/20"
-                            : r.status === "WAITING_FOR_APPROVAL"
-                            ? "bg-amber-500/10 text-amber-400 border border-amber-500/20"
-                            : r.status === "COMPLETED"
-                            ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20"
-                            : r.status === "FAILED"
-                            ? "bg-rose-500/10 text-rose-400 border border-rose-500/20"
-                            : r.status === "PAUSED"
-                            ? "bg-sky-500/10 text-sky-400 border border-sky-500/20"
-                            : "bg-slate-700/50 text-slate-300"
-                        }`}
-                      >
-                        {r.status === "RUNNING" && (
-                          <span className="w-1.5 h-1.5 rounded-full bg-indigo-400 animate-pulse mr-1.5" />
-                        )}
-                        {r.status}
-                      </span>
-                    </td>
-                    <td className="px-5 py-4 whitespace-nowrap text-xs text-slate-300">
-                      Step {r.currentStepNum} / {r.maxSteps}
-                      <span className="text-slate-500 ml-1">({r.stepCount} records)</span>
-                    </td>
-                    <td className="px-5 py-4 whitespace-nowrap text-xs text-slate-200">
-                      ₹{r.spentBudgetInr} <span className="text-slate-500">/ ₹{r.maxBudgetInr}</span>
-                    </td>
-                    <td className="px-5 py-4 whitespace-nowrap text-xs text-slate-400">
-                      <div>{new Date(r.createdAt).toLocaleDateString()}</div>
-                      <div className="text-slate-500 text-[10px]">
-                        {new Date(r.createdAt).toLocaleTimeString()}
-                      </div>
-                    </td>
-                    <td className="px-5 py-4 whitespace-nowrap text-right space-x-2">
-                      <Link
-                        href={`/dashboard/agents/runs/${r.id}`}
-                        className="text-xs px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium inline-block border border-slate-700"
-                      >
-                        Inspect
-                      </Link>
 
-                      {(r.status === "RUNNING" || r.status === "QUEUED") && (
-                        <button
-                          onClick={() => handlePause(r.id)}
-                          disabled={actionInProgress === r.id}
-                          className="text-xs px-2.5 py-1 rounded bg-amber-500/20 text-amber-300 hover:bg-amber-500/30 font-medium"
-                        >
-                          Pause
-                        </button>
-                      )}
+          <div className="flex items-center gap-2 text-xs text-slate-600">
+            <span>Assistant:</span>
+            <select
+              value={typeFilter}
+              onChange={(e) => {
+                setTypeFilter(e.target.value);
+                setPage(1);
+              }}
+              className="bg-white border border-slate-200 text-slate-800 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:border-slate-400"
+            >
+              <option value="">All Assistants</option>
+              <option value="MARKETING_AGENT">Marketing Assistant</option>
+              <option value="SALES_AGENT">Sales Assistant</option>
+              <option value="OPERATIONS_AGENT">Operations Assistant</option>
+              <option value="SUPPORT_AGENT">Support Assistant</option>
+            </select>
+          </div>
 
-                      {r.status === "PAUSED" && (
-                        <button
-                          onClick={() => handleResume(r.id)}
-                          disabled={actionInProgress === r.id}
-                          className="text-xs px-2.5 py-1 rounded bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30 font-medium"
-                        >
-                          Resume
-                        </button>
-                      )}
+          <div className="ml-auto text-xs text-slate-500">
+            Showing <span className="font-semibold text-slate-900">{visibleRuns.length}</span> of{" "}
+            <span className="font-semibold text-slate-900">{total}</span> tasks
+          </div>
+        </div>
 
-                      {r.status === "FAILED" && (
-                        <button
-                          onClick={() => handleRetry(r.id)}
-                          disabled={actionInProgress === r.id}
-                          className="text-xs px-2.5 py-1 rounded bg-indigo-500/20 text-indigo-300 hover:bg-indigo-500/30 font-medium"
-                        >
-                          Retry
-                        </button>
-                      )}
-
-                      {(r.status === "RUNNING" || r.status === "QUEUED" || r.status === "WAITING_FOR_APPROVAL" || r.status === "PAUSED") && (
-                        <button
-                          onClick={() => handleCancel(r.id)}
-                          disabled={actionInProgress === r.id}
-                          className="text-xs px-2.5 py-1 rounded bg-rose-500/20 text-rose-300 hover:bg-rose-500/30 font-medium"
-                        >
-                          Cancel
-                        </button>
-                      )}
-                    </td>
+        {/* Runs Table */}
+        <div className="rounded-xl border border-slate-200 bg-white overflow-hidden shadow-2xs">
+          {loading ? (
+            <div className="p-12 text-center text-sm text-slate-500">Loading execution history...</div>
+          ) : visibleRuns.length === 0 ? (
+            <div className="p-12 text-center space-y-2">
+              <div className="text-sm font-semibold text-slate-900">No AI tasks match these filters</div>
+              <p className="text-xs text-slate-500">
+                Try clearing your search or filters, or assign a new task from the AI Assistants directory.
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500 border-b border-slate-200">
+                  <tr>
+                    <th className="px-5 py-3.5 font-semibold">Task &amp; Assistant</th>
+                    <th className="px-5 py-3.5 font-semibold">Status</th>
+                    <th className="px-5 py-3.5 font-semibold">Progress</th>
+                    <th className="px-5 py-3.5 font-semibold">Spend (₹)</th>
+                    <th className="px-5 py-3.5 font-semibold">Started</th>
+                    <th className="px-5 py-3.5 font-semibold text-right">Actions</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-slate-700">
+                  {visibleRuns.map((r) => (
+                    <tr key={r.id} className="hover:bg-slate-50/70 transition">
+                      <td className="px-5 py-4 max-w-sm">
+                        <Link
+                          href={`/dashboard/agents/runs/${r.id}`}
+                          className="font-semibold text-slate-900 hover:underline transition block truncate"
+                        >
+                          {r.goal}
+                        </Link>
+                        <div className="flex items-center gap-2 mt-1">
+                          <span className="text-xs text-slate-500">{r.agentType}</span>
+                        </div>
+                        {r.failureReason && (
+                          <div className="mt-1 text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded px-2 py-0.5 truncate max-w-sm">
+                            Issue: {r.failureReason}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-5 py-4 whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border ${
+                            r.status === "RUNNING"
+                              ? "bg-blue-50 text-blue-700 border-blue-200"
+                              : r.status === "WAITING_FOR_APPROVAL"
+                              ? "bg-amber-50 text-amber-800 border-amber-200"
+                              : r.status === "COMPLETED"
+                              ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                              : r.status === "FAILED"
+                              ? "bg-rose-50 text-rose-700 border-rose-200"
+                              : r.status === "PAUSED"
+                              ? "bg-sky-50 text-sky-700 border-sky-200"
+                              : "bg-slate-100 text-slate-700 border-slate-200"
+                          }`}
+                        >
+                          {r.status === "RUNNING" && (
+                            <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse mr-1.5" />
+                          )}
+                          {r.status}
+                        </span>
+                      </td>
+                      <td className="px-5 py-4 whitespace-nowrap text-xs text-slate-700">
+                        Step {r.currentStepNum} / {r.maxSteps}
+                        <span className="text-slate-400 ml-1">({r.stepCount} logs)</span>
+                      </td>
+                      <td className="px-5 py-4 whitespace-nowrap text-xs text-slate-900 font-medium">
+                        ₹{r.spentBudgetInr} <span className="text-slate-400 font-normal">/ ₹{r.maxBudgetInr}</span>
+                      </td>
+                      <td className="px-5 py-4 whitespace-nowrap text-xs text-slate-500">
+                        <div>{new Date(r.createdAt).toLocaleDateString()}</div>
+                        <div className="text-slate-400 text-[10px]">
+                          {new Date(r.createdAt).toLocaleTimeString()}
+                        </div>
+                      </td>
+                      <td className="px-5 py-4 whitespace-nowrap text-right space-x-1.5">
+                        <Link
+                          href={`/dashboard/agents/runs/${r.id}`}
+                          className="text-xs px-2.5 py-1 rounded-md bg-white hover:bg-slate-50 text-slate-700 font-medium inline-block border border-slate-200"
+                        >
+                          Inspect
+                        </Link>
+
+                        {(r.status === "RUNNING" || r.status === "QUEUED") && (
+                          <button
+                            onClick={() => handlePause(r.id)}
+                            disabled={actionInProgress === r.id}
+                            className="text-xs px-2.5 py-1 rounded-md border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 font-medium"
+                          >
+                            Pause
+                          </button>
+                        )}
+
+                        {r.status === "PAUSED" && (
+                          <button
+                            onClick={() => handleResume(r.id)}
+                            disabled={actionInProgress === r.id}
+                            className="text-xs px-2.5 py-1 rounded-md border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 font-medium"
+                          >
+                            Resume
+                          </button>
+                        )}
+
+                        {r.status === "FAILED" && (
+                          <button
+                            onClick={() => handleRetry(r.id)}
+                            disabled={actionInProgress === r.id}
+                            className="text-xs px-2.5 py-1 rounded-md border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 font-medium"
+                          >
+                            Retry
+                          </button>
+                        )}
+
+                        {(r.status === "RUNNING" || r.status === "QUEUED" || r.status === "WAITING_FOR_APPROVAL" || r.status === "PAUSED") && (
+                          <button
+                            onClick={() => handleCancel(r.id)}
+                            disabled={actionInProgress === r.id}
+                            className="text-xs px-2.5 py-1 rounded-md border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 font-medium"
+                          >
+                            Cancel
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

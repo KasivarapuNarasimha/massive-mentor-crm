@@ -25,11 +25,19 @@ export function LiveExecutionMonitor({
   onCancel,
 }: LiveExecutionMonitorProps) {
   const [filterTab, setFilterTab] = useState<string>("ALL");
+  const [searchQuery, setSearchQuery] = useState<string>("");
   const [actionInProgress, setActionInProgress] = useState<string | null>(null);
   const [cancellingRun, setCancellingRun] = useState<AgentRunListItem | null>(null);
   const [cancelReason, setCancelReason] = useState("");
 
   const filteredRuns = runs.filter((run) => {
+    const q = searchQuery.trim().toLowerCase();
+    if (q) {
+      const friendlyAgent = getFriendlyAgentInfo(run.agentType).displayName.toLowerCase();
+      const matchesGoal = run.goal.toLowerCase().includes(q);
+      const matchesAgent = friendlyAgent.includes(q) || run.agentType.toLowerCase().includes(q);
+      if (!matchesGoal && !matchesAgent) return false;
+    }
     if (filterTab === "ALL") return true;
     if (filterTab === "ACTIVE") return run.status === "RUNNING" || run.status === "QUEUED";
     if (filterTab === "WAITING") return run.status === "WAITING_FOR_APPROVAL";
@@ -97,15 +105,28 @@ export function LiveExecutionMonitor({
 
   return (
     <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-      <div className="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <h3 className="font-semibold text-sm text-slate-900">
-            Recent AI Tasks
-          </h3>
-          <span className="text-xs text-slate-500">({runs.length})</span>
+      <div className="px-5 py-4 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2">
+            <h3 className="font-semibold text-sm text-slate-900">
+              Task Monitor
+            </h3>
+            <span className="text-xs text-slate-500">({filteredRuns.length} of {runs.length})</span>
+          </div>
+          <p className="text-[11px] text-slate-500 mt-0.5">
+            Track assigned tasks, check progress, or pause/stop active runs.
+          </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search tasks or agents..."
+            className="w-full sm:w-52 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-slate-400 focus:outline-none"
+          />
+          <div className="flex flex-wrap items-center gap-1.5">
           {[
             { id: "ALL", label: "All" },
             { id: "ACTIVE", label: "In Progress" },
@@ -136,6 +157,7 @@ export function LiveExecutionMonitor({
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
             </svg>
           </button>
+          </div>
         </div>
       </div>
 

@@ -191,7 +191,7 @@ function Card({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function Metric({ label, value, note }: { label: string; value: string; note?: string }) {
+function Metric({ label, value, note }: { label: string; value: string; note?: React.ReactNode }) {
   return (
     <div className="rounded-md border border-border bg-background px-3 py-2">
       <div className="text-[11px] text-muted-foreground">{label}</div>
@@ -286,17 +286,37 @@ export default function RevenueCommandCenterPage() {
               <Metric
                 label="Monthly target"
                 value={data.revenue.target.available ? money(data.revenue.target.amount, currency) : unavailable(data.revenue.target.reason)}
-                note={data.revenue.target.available ? "Stored on the workspace settings." : "No revenue target is stored for this workspace."}
+                note={
+                  data.revenue.target.available ? (
+                    "Stored on workspace settings."
+                  ) : (
+                    <span>
+                      No revenue target set.{" "}
+                      <Link href="/dashboard/profile#revenue-target" className="underline font-medium text-foreground">
+                        Configure target →
+                      </Link>
+                    </span>
+                  )
+                }
               />
               <Metric
-                label="Collected payments"
+                label="Achieved revenue"
                 value={data.revenue.collected.available ? money(data.revenue.collected.amount, currency) : unavailable(data.revenue.collected.reason)}
-                note="Payment records only. Won deals are not included."
+                note="Collected payment records for this period."
               />
               <Metric
-                label="Revenue gap"
+                label="Remaining revenue"
                 value={data.revenue.gap.available ? money(data.revenue.gap.amount, currency) : unavailable(data.revenue.gap.reason)}
-                note={data.revenue.gap.reason === "MONTHLY_TARGET_ONLY" ? "Only a monthly target is stored. Quarter and year do not invent a larger target." : "Monthly target minus collected payments for this month."}
+                note={data.revenue.gap.reason === "MONTHLY_TARGET_ONLY" ? "Only a monthly target is stored. Quarter and year do not invent a larger target." : "Monthly target minus collected payments."}
+              />
+              <Metric
+                label="Target progress"
+                value={
+                  data.revenue.target.available && data.revenue.collected.available && (data.revenue.target.amount ?? 0) > 0
+                    ? `${Math.min(100, Math.round(((data.revenue.collected.amount ?? 0) / (data.revenue.target.amount ?? 1)) * 100))}%`
+                    : "—"
+                }
+                note="Percentage of monthly target achieved."
               />
               <Metric label="Won deal value" value={money(data.revenue.wonDealValue.amount, currency)} note={data.revenue.wonDealValue.label} />
               <Metric label="Open pipeline" value={money(data.revenue.openPipeline.amount, currency)} note={`${data.revenue.openPipeline.count} open deals. ${data.revenue.openPipeline.label}`} />

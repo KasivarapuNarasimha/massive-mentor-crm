@@ -62,6 +62,9 @@ export default function BusinessProfilePage() {
   >([]);
   const [templateSlug, setTemplateSlug] = useState("");
   const [initialTemplateSlug, setInitialTemplateSlug] = useState("");
+  const [revenueTargetInput, setRevenueTargetInput] = useState("");
+  const [savedRevenueTarget, setSavedRevenueTarget] = useState<number | null>(null);
+  const [savingRevenueTarget, setSavingRevenueTarget] = useState(false);
 
   // Load existing profile + industry catalog + current business template
   useEffect(() => {
@@ -69,11 +72,18 @@ export default function BusinessProfilePage() {
       if (!token) return;
 
       setIsLoading(true);
-      const [response, catalogRes, configRes] = await Promise.all([
+      const [response, catalogRes, configRes, targetRes] = await Promise.all([
         api.getProfile(token),
         api.getIndustryCatalog(),
         api.getBusinessConfig(token),
+        api.get<{ revenueTargetMonthly: number | null; configured: boolean }>("/business/revenue-target", token),
       ]);
+
+      if (targetRes.success && targetRes.data) {
+        const val = targetRes.data.revenueTargetMonthly;
+        setSavedRevenueTarget(val);
+        setRevenueTargetInput(val !== null && val !== undefined ? String(val) : "");
+      }
 
       if (catalogRes.success && catalogRes.data?.templates) {
         setIndustryCatalog(catalogRes.data.templates);
@@ -459,6 +469,76 @@ export default function BusinessProfilePage() {
           This data is used to generate accurate Health Scores, SWOT analyses, and personalized AI advice.
         </p>
       </form>
+
+      <section id="revenue-target" className="mm-card space-y-4 mt-6">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold text-foreground">Monthly Revenue Target</h2>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              Set your workspace monthly revenue goal in INR. Used by the Revenue Dashboard, AI Command Center, and AI CRO.
+            </p>
+          </div>
+          {savedRevenueTarget !== null ? (
+            <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700">
+              Active: ₹{savedRevenueTarget.toLocaleString("en-IN")} / mo
+            </span>
+          ) : (
+            <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-800">
+              Not configured
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:items-end gap-3">
+          <div className="flex-1 max-w-sm">
+            <label className="mm-label" htmlFor="monthly-revenue-target-input">
+              Monthly Revenue Target (INR ₹)
+            </label>
+            <input
+              id="monthly-revenue-target-input"
+              type="number"
+              min={1}
+              step="any"
+              value={revenueTargetInput}
+              onChange={(e) => setRevenueTargetInput(e.target.value)}
+              placeholder="e.g., 300000"
+              className="mm-input"
+            />
+          </div>
+          <button
+            type="button"
+            disabled={savingRevenueTarget}
+            onClick={async () => {
+              if (!token) return;
+              const num = Number(revenueTargetInput);
+              if (!Number.isFinite(num) || num <= 0) {
+                toast.error("Enter a valid positive Monthly Revenue Target in INR.");
+                return;
+              }
+              setSavingRevenueTarget(true);
+              try {
+                const res = await api.put<{ revenueTargetMonthly: number }>(
+                  "/business/revenue-target",
+                  { revenueTargetMonthly: num },
+                  token
+                );
+                if (res.success && res.data) {
+                  setSavedRevenueTarget(res.data.revenueTargetMonthly);
+                  setRevenueTargetInput(String(res.data.revenueTargetMonthly));
+                  toast.success("Monthly revenue target saved.");
+                } else {
+                  toast.error(typeof res.error === "string" ? res.error : "Failed to save revenue target.");
+                }
+              } finally {
+                setSavingRevenueTarget(false);
+              }
+            }}
+            className={`mm-btn mm-btn-primary focus-ring ${savingRevenueTarget ? "mm-btn-loading" : ""}`}
+          >
+            {savingRevenueTarget ? "Saving..." : "Save Revenue Target"}
+          </button>
+        </div>
+      </section>
     </PageShell>
   );
 }

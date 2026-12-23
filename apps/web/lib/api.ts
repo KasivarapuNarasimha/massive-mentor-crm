@@ -3883,6 +3883,74 @@ async waListTemplates(token?: string | null) {
   async getOrchestrationTrace(runId: string, token?: string | null) {
     return this.get<{ trace: OrchestrationTrace }>(`/agents/runs/${runId}/orchestration`, token);
   }
+
+  // —— Conversational AI Workforce Command Center ——
+
+  async listAgentChatConversations(token?: string | null) {
+    return this.get<{
+      conversations: Array<{
+        id: string;
+        title: string;
+        mode: string;
+        linkedRunId: string | null;
+        linkedRunStatus: string | null;
+        createdAt: string;
+        updatedAt: string;
+      }>;
+    }>("/agents/chat/conversations", token);
+  }
+
+  async createAgentChatConversation(
+    body: { title?: string; mode?: "AUTO" | "MANUAL"; selectedAgents?: string[] },
+    token?: string | null
+  ) {
+    return this.post<{ conversation: Record<string, unknown> }>("/agents/chat/conversations", body, token);
+  }
+
+  async getAgentChatConversation(conversationId: string, token?: string | null) {
+    return this.get<{
+      conversation: Record<string, unknown>;
+      linkedRun: Record<string, unknown> | null;
+    }>(`/agents/chat/conversations/${conversationId}`, token);
+  }
+
+  async sendAgentChatMessage(
+    conversationId: string,
+    body: { message: string; mode?: "AUTO" | "MANUAL"; selectedAgents?: string[] },
+    token?: string | null
+  ) {
+    return this.post<{
+      ok: boolean;
+      userMessage: Record<string, unknown>;
+      assistantMessage: Record<string, unknown>;
+      executionPlan: Record<string, unknown> | null;
+      title: string;
+    }>(`/agents/chat/conversations/${conversationId}/message`, body, token);
+  }
+
+  async updateAgentChatPlan(
+    conversationId: string,
+    plan: Record<string, unknown>,
+    token?: string | null
+  ) {
+    return this.put<{ ok: boolean; plan: Record<string, unknown> }>(
+      `/agents/chat/conversations/${conversationId}/plan`,
+      { plan },
+      token
+    );
+  }
+
+  async launchAgentChatMission(
+    conversationId: string,
+    body: { idempotencyKey?: string },
+    token?: string | null
+  ) {
+    return this.post<{ ok: boolean; run: AgentRunDetail; conversationId: string }>(
+      `/agents/chat/conversations/${conversationId}/launch`,
+      body,
+      token
+    );
+  }
 }
 
 export const api = new ApiClient(API_BASE_URL);
