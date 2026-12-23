@@ -11,6 +11,10 @@ import { log } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
 import type { AuthenticatedRequest } from "../middleware/auth.js";
 
+function isMissingTelephonyTableError(err: unknown): boolean {
+  return Boolean(err && typeof err === "object" && (err as { code?: string }).code === "P2021");
+}
+
 async function resolveEffectiveBusinessId(req: AuthenticatedRequest, userId: string): Promise<string | null> {
   const headerBizId = (req.headers["x-business-id"] as string)?.trim();
   if (headerBizId) {
@@ -52,6 +56,12 @@ export async function getConfig(req: AuthenticatedRequest, res: Response) {
       },
     });
   } catch (err) {
+    if (isMissingTelephonyTableError(err)) {
+      log.warn("telephony.controller.getConfig: telephony tables missing; database migration pending", {
+        code: "P2021",
+      });
+      return res.json({ configured: false, config: null });
+    }
     log.error("telephony.controller.getConfig", { error: String(err) });
     return res.status(500).json({ error: "Failed to retrieve telephony configuration" });
   }
@@ -179,6 +189,12 @@ export async function getAgents(req: AuthenticatedRequest, res: Response) {
     const currentAgent = agents.find((a) => a.userId === userId) || null;
     return res.json({ agents, currentAgent });
   } catch (err) {
+    if (isMissingTelephonyTableError(err)) {
+      log.warn("telephony.controller.getAgents: telephony tables missing; database migration pending", {
+        code: "P2021",
+      });
+      return res.json({ agents: [], currentAgent: null });
+    }
     log.error("telephony.controller.getAgents", { error: String(err) });
     return res.status(500).json({ error: "Failed to retrieve agents" });
   }

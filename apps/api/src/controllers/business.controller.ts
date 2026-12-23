@@ -384,3 +384,94 @@ export async function reopenChecklist(req: AuthenticatedRequest, res: Response) 
     return res.status(500).json({ success: false, error: "Failed to reopen checklist" });
   }
 }
+
+const REVENUE_TARGET_ADMIN_ROLES = new Set(["owner", "admin", "business_admin", "ceo", "super_admin"]);
+
+/** Read workspace monthly revenue target from business.settings.revenueTargetMonthly */
+export async function getRevenueTarget(req: AuthenticatedRequest, res: Response) {
+  try {
+    if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
+    const businessId = req.businessId;
+    if (!businessId) return res.status(403).json({ success: false, error: "Active workspace membership required" });
+
+    const biz = await prisma.business.findUnique({
+      where: { id: businessId },
+      select: { id: true, settings: true },
+    });
+    if (!biz) return res.status(404).json({ success: false, error: "Workspace not found" });
+
+    const settings = (biz.settings as Record<string, unknown>) || {};
+    const raw = settings.revenueTargetMonthly;
+    const parsed = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() ? Number(raw) : NaN;
+    const revenueTargetMonthly = Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed * 100) / 100 : null;
+
+    return res.json({
+      success: true,
+      data: {
+        businessId: biz.id,
+        revenueTargetMonthly,
+        configured: revenueTargetMonthly !== null,
+      },
+    });
+  } catch (error: unknown) {
+    return res.status(500).json({ success: false, error: "Failed to load revenue target" });
+  }
+}
+
+/** Update workspace monthly revenue target in business.settings.revenueTargetMonthly (preserving other settings) */
+export async function updateRevenueTarget(req: AuthenticatedRequest, res: Response) {
+  try {
+    if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
+    const businessId = req.businessId;
+    if (!businessId) return res.status(403).json({ success: false, error: "Active workspace membership required" });
+
+    const effectiveRole = (req.workspaceRole || req.user.role || "").toLowerCase();
+    if (!REVENUE_TARGET_ADMIN_ROLES.has(effectiveRole)) {
+      return res.status(403).json({ success: false, error: "Only Business Owner or Admin can update revenue target" });
+    }
+
+    const raw = req.body?.revenueTargetMonthly;
+    const parsed = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() ? Number(raw) : NaN;
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      return res.status(400).json({ success: false, error: "revenueTargetMonthly must be a positive number in INR" });
+    }
+    const revenueTargetMonthly = Math.round(parsed * 100) / 100;
+
+    const biz = await prisma.business.findUnique({
+      where: { id: businessId },
+      select: { id: true, settings: true },
+    });
+    if (!biz) return res.status(404).json({ success: false, error: "Workspace not found" });
+
+    const existingSettings = (biz.settings as Record<string, unknown>) || {};
+    const updatedSettings = {
+      ...existingSettings,
+      revenueTargetMonthly,
+    };
+
+    await prisma.business.update({
+      where: { id: biz.id },
+      data: { settings: updatedSettings as object },
+    });
+
+    await recordAudit({
+      actorUserId: req.user.id,
+      businessId: biz.id,
+      action: "update",
+      entityType: "business",
+      entityId: biz.id,
+      metadata: { field: "revenueTargetMonthly", revenueTargetMonthly },
+    });
+
+    return res.json({
+      success: true,
+      data: {
+        businessId: biz.id,
+        revenueTargetMonthly,
+        configured: true,
+      },
+    });
+  } catch (error: unknown) {
+    return res.status(500).json({ success: false, error: "Failed to save revenue target" });
+  }
+}

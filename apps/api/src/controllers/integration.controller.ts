@@ -407,3 +407,35 @@ export async function disconnectGoogleCalendarHandler(req: AuthenticatedRequest,
     });
   }
 }
+
+export async function listGoogleCalendarEventsHandler(req: AuthenticatedRequest, res: Response) {
+  try {
+    if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
+    const { listGoogleCalendarEvents } = await import("../services/google-calendar.service.js");
+    const result = await listGoogleCalendarEvents(req.user.id, {
+      timeMin: typeof req.query.timeMin === "string" ? req.query.timeMin : undefined,
+      timeMax: typeof req.query.timeMax === "string" ? req.query.timeMax : undefined,
+      maxResults: req.query.maxResults ? Number(req.query.maxResults) : undefined,
+    });
+    res.json({ success: true, data: result });
+  } catch (error: unknown) {
+    res.status(400).json({
+      success: false,
+      error: error instanceof Error ? error.message : "Failed to list Google Calendar events",
+    });
+  }
+}
+
+export async function deleteGoogleCalendarEventHandler(req: AuthenticatedRequest, res: Response) {
+  try {
+    if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
+    const { deleteGoogleCalendarEvent } = await import("../services/google-calendar.service.js");
+    const result = await deleteGoogleCalendarEvent(req.user.id, String(req.params.eventId || ""));
+    res.json({ success: true, data: result });
+  } catch (error: unknown) {
+    res.status(400).json({
+      success: false,
+      error: error instanceof Error ? error.message : "Failed to delete Google Calendar event",
+    });
+  }
+}

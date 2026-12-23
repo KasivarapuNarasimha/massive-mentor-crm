@@ -12,6 +12,8 @@ import {
   getGoogleCalendarStatusHandler,
   testGoogleCalendarConnectionHandler,
   disconnectGoogleCalendarHandler,
+  listGoogleCalendarEventsHandler,
+  deleteGoogleCalendarEventHandler,
   validateWhatsAppHandler,
   testWhatsAppConnectionHandler,
   getWhatsAppModeHandler,
@@ -49,6 +51,8 @@ router.get("/google-calendar/auth-url", requireAuth, getGoogleCalendarAuthUrlHan
 router.get("/google-calendar/status", requireAuth, getGoogleCalendarStatusHandler);
 router.post("/google-calendar/test-connection", requireAuth, testGoogleCalendarConnectionHandler);
 router.post("/google-calendar/disconnect", requireAuth, disconnectGoogleCalendarHandler);
+router.get("/google-calendar/events", requireAuth, listGoogleCalendarEventsHandler);
+router.delete("/google-calendar/events/:eventId", requireAuth, deleteGoogleCalendarEventHandler);
 
 // Inbound Webhook API Key Management (Tenant Admin Only)
 router.get("/webhook/credentials", requireAuth, listWebhookCredentialsHandler);
