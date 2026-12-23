@@ -92,9 +92,14 @@ async function resolveAccess(
     throw new CommercialAccessError("Commercial module not enabled for this membership/workspace");
   }
 
-  // Synthesize admin permissions if uncustomized, granting eligible commercial actions
+  // Synthesize admin permissions only if uncustomized and no explicit commercialActions key was provided.
   const memberCustomized = (member.permissions as { customized?: boolean } | null)?.customized === true;
-  const effectivePermissions = (isAdminRole && !memberCustomized)
+  const hasExplicitCommercialActionsKey =
+    member.permissions != null &&
+    typeof member.permissions === "object" &&
+    !Array.isArray(member.permissions) &&
+    Object.prototype.hasOwnProperty.call(member.permissions, "commercialActions");
+  const effectivePermissions = (isAdminRole && !memberCustomized && !hasExplicitCommercialActionsKey)
     ? {
         customized: false,
         modules: effectiveModules,

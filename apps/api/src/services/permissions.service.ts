@@ -635,6 +635,7 @@ export async function setMemberModules(input: {
   );
 
   const permissions: MemberPermissionsJson = {
+    ...(rawExisting || {}),
     modules,
     template: input.template || input.role || member.role,
     customized: input.customized !== false,

@@ -55,3 +55,8 @@ apps/mobile/ios/DerivedData/
 *.p8
 *.p12
 .pnpm-store/
+
+# Local scratch scripts & runtime data
+/*.py
+/storage/
+/tmp/
