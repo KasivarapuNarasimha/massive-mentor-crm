@@ -445,6 +445,7 @@ const CUSTOM_FIELDS_HREF = "/dashboard/settings/custom-fields";
 /** ERP section routes — Finance is existing; do not duplicate modules */
 const ERP_HREFS = new Set([
   "/dashboard/erp",
+  "/dashboard/quotations",
   "/dashboard/finance",
   "/dashboard/approvals",
   "/dashboard/erp/products",
@@ -457,14 +458,15 @@ const ERP_HREFS = new Set([
 
 const ERP_NAV_ORDER = [
   "/dashboard/erp",
-  "/dashboard/finance",
-  "/dashboard/approvals",
+  "/dashboard/quotations",
+  "/dashboard/erp/sales-orders",
+  "/dashboard/erp/purchases",
   "/dashboard/erp/products",
   "/dashboard/erp/inventory",
   "/dashboard/erp/warehouses",
   "/dashboard/erp/vendors",
-  "/dashboard/erp/sales-orders",
-  "/dashboard/erp/purchases",
+  "/dashboard/finance",
+  "/dashboard/approvals",
 ];
 
 /** Settings / platform (not CRM sales, not ERP ops) */
@@ -1480,10 +1482,10 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
             if (!allowed) return null;
             return {
               ...allowed,
-              // Prefer live portal/config label; keep hierarchy href
-              href: allowed.href,
-              label: allowed.label || f.label,
-              key: allowed.key || f.id,
+              // Preserve tab query params (e.g. /dashboard/finance?tab=invoices) and clean feature labels
+              href: f.href,
+              label: f.label || allowed.label,
+              key: f.id || allowed.key,
             } as NavItem;
           })
           .filter(Boolean) as NavItem[];
@@ -1497,12 +1499,41 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
 
     if (!visibleSubs.length) return null;
 
+    const mainKeyState = `main:${main.id}`;
+    const hasActiveFeature = visibleSubs.some(({ features }) =>
+      features.some((f) => isActive(f.href.split("?")[0]))
+    );
+    const defaultMainExpanded =
+      hasActiveFeature || main.id === "crm" || main.id === "erp" || main.id === "ai-autonomous";
+    const mainExpanded = Object.prototype.hasOwnProperty.call(manualExpandedSubs, mainKeyState)
+      ? !!manualExpandedSubs[mainKeyState]
+      : defaultMainExpanded;
+
     return (
-      <div className="mb-3">
+      <div className="mb-2.5">
         {!sidebarCollapsed && (
-          <div className="text-[10px] uppercase tracking-[0.08em] text-muted-foreground font-semibold mb-1.5 px-1">
-            {main.label}
-          </div>
+          <button
+            type="button"
+            onClick={() =>
+              setManualExpandedSubs((prev) => ({
+                ...prev,
+                [mainKeyState]: !mainExpanded,
+              }))
+            }
+            className="w-full flex items-center justify-between px-1.5 py-1 rounded text-[10px] uppercase tracking-[0.08em] text-muted-foreground hover:text-foreground font-semibold mb-1 transition-colors"
+            aria-expanded={mainExpanded}
+          >
+            <span>{main.label}</span>
+            <svg
+              className={`w-3 h-3 shrink-0 transition-transform ${mainExpanded ? "rotate-90" : ""}`}
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+              aria-hidden
+            >
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+            </svg>
+          </button>
         )}
         {sidebarCollapsed && (
           <div
@@ -1511,7 +1542,8 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
             title={main.label}
           />
         )}
-        <div className="space-y-0.5">
+        {(sidebarCollapsed || mainExpanded) && (
+          <div className="space-y-0.5">
           {visibleSubs.map(({ sub, features }) => {
             // Direct one-click items (e.g. CRM → Dashboard) — no Overview accordion
             const directHref = sub.directHref;
@@ -1582,6 +1614,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
             );
           })}
         </div>
+        )}
       </div>
     );
   };
@@ -2193,7 +2226,9 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
               <nav className="space-y-1" aria-label="Main navigation">
                 {renderHierarchicalNav("crm")}
                 {renderHierarchicalNav("erp")}
+                {renderHierarchicalNav("marketing")}
                 {renderHierarchicalNav("ai-autonomous")}
+                {renderHierarchicalNav("reports")}
                 {renderHierarchicalNav("settings")}
               </nav>
 

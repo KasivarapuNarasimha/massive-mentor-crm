@@ -90,6 +90,10 @@ function friendlyErrorMessage(err: unknown): string {
     DELIVERY_NOT_FOUND: "The requested delivery was not found.",
     QUOTATION_LINK_UNAVAILABLE: "This quotation link has expired, was revoked, or is unavailable.",
     QUOTATION_VERSION_CONFLICT: "This quotation was modified by another action. Please reload.",
+    COMMERCIAL_ACCESS_DENIED: "You do not have permission to access Quotations in this workspace. Ask your workspace admin to enable the Quotations module or grant quotation permissions for your role.",
+    COMMERCIAL_BILLING_DENIED: "Quotations is not available under your workspace's current subscription plan. Please check Billing & Plans.",
+    COMMERCIAL_AUTHORIZATION_FAILED: "Unable to verify quotation access for this workspace right now. Please refresh or re-select your workspace.",
+    COMMERCIAL_BILLING_AUTHORIZATION_FAILED: "Unable to verify billing eligibility for Quotations right now. Please try again.",
   };
   return dict[raw] || raw;
 }
@@ -111,6 +115,7 @@ export default function CommercialWorkspace() {
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [accessError, setAccessError] = useState("");
   const [detail, setDetail] = useState<Detail | null>(null);
   const [list, setList] = useState<CatalogRow[]>([]);
   const [search, setSearch] = useState("");
@@ -186,6 +191,7 @@ export default function CommercialWorkspace() {
       if (!token || !business.trim()) return;
       const params = new URLSearchParams({ search, status, ...(cursor ? { cursor } : {}) });
       const result = await request<{ items: CatalogRow[]; nextCursor: string | null }>("/quotations/search?" + params);
+      setAccessError("");
       setList((old) => (cursor ? [...old, ...result.items] : result.items));
       setNextCursor(result.nextCursor);
       setListLoaded(true);
@@ -195,7 +201,12 @@ export default function CommercialWorkspace() {
 
   useEffect(() => {
     if (token && business.trim()) {
-      loadList();
+      loadList().catch((err) => {
+        const msg = friendlyErrorMessage(err);
+        setAccessError(msg);
+        setMessage(msg);
+        setListLoaded(true);
+      });
     }
   }, [token, business, loadList]);
 
@@ -346,7 +357,25 @@ export default function CommercialWorkspace() {
         {business && <span className="text-xs text-emerald-700 font-medium">✓ Workspace active</span>}
       </div>
 
-      {message && (
+      {accessError && (
+        <div
+          role="alert"
+          className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 flex flex-wrap items-center justify-between gap-3"
+        >
+          <div>
+            <p className="font-semibold">Quotations Access Restricted</p>
+            <p className="mt-0.5 text-xs text-amber-800">{accessError}</p>
+          </div>
+          <Link
+            href="/dashboard/team"
+            className="rounded-md border border-amber-300 bg-white px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100"
+          >
+            Check Team &amp; Roles
+          </Link>
+        </div>
+      )}
+
+      {message && !accessError && (
         <div role="status" className="rounded-lg border border-slate-300 bg-slate-100 p-3 text-sm text-slate-900">
           {message}
         </div>

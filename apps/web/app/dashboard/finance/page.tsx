@@ -65,6 +65,19 @@ export default function FinancePage() {
   const { token } = useAuth();
   const { currency, money, setCurrency } = useBusinessCurrency();
   const [tab, setTab] = useState<"overview" | "invoices" | "expenses" | "payments">("overview");
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const syncTab = () => {
+      const q = new URLSearchParams(window.location.search).get("tab");
+      if (q === "invoices" || q === "expenses" || q === "payments" || q === "overview") {
+        setTab(q);
+      }
+    };
+    syncTab();
+    window.addEventListener("popstate", syncTab);
+    return () => window.removeEventListener("popstate", syncTab);
+  }, []);
   const [kpis, setKpis] = useState<Kpis | null>(null);
   const [cashFlow, setCashFlow] = useState<Array<{ month: string; inflow: number; outflow: number; net: number }>>([]);
   const [pnl, setPnl] = useState<{ revenue: number; expenses: number; grossProfit: number; taxCollected: number } | null>(null);

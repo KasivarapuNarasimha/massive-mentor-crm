@@ -109,25 +109,11 @@ export async function requestPasswordReset(opts: {
     return { message: GENERIC_OK };
   }
 
-  // If user was left disabled from a previously soft-deleted workspace,
-  // but currently has an active customer business, heal the stale flag.
   if (user.isDisabled) {
-    const hasActiveBiz = await userHasActiveCustomerBusiness(user.id);
-    if (hasActiveBiz) {
-      console.log(
-        `[password-reset] healing stale isDisabled=true for user with active business: ${maskEmailAddr(email)}`
-      );
-      await prisma.user.update({
-        where: { id: user.id },
-        data: { isDisabled: false },
-      });
-      user.isDisabled = false;
-    } else {
-      console.log(
-        `[password-reset] user ${maskEmailAddr(email)} is disabled with no active business (generic OK response)`
-      );
-      return { message: GENERIC_OK };
-    }
+    console.log(
+      `[password-reset] user ${maskEmailAddr(email)} is disabled (generic OK response)`
+    );
+    return { message: GENERIC_OK };
   }
 
   const isSuperAdmin = user.platformRole === "super_admin";
@@ -279,16 +265,7 @@ export async function validateResetToken(rawToken: string): Promise<{
     return { valid: false, error: "This reset link has expired. Request a new one." };
   }
   if (row.user.isDisabled) {
-    const hasActiveBiz = await userHasActiveCustomerBusiness(row.userId);
-    if (hasActiveBiz) {
-      await prisma.user.update({
-        where: { id: row.userId },
-        data: { isDisabled: false },
-      });
-      row.user.isDisabled = false;
-    } else {
-      return { valid: false, error: "This account is disabled" };
-    }
+    return { valid: false, error: "This account is disabled" };
   }
   const email = row.user.email;
   const hint =
@@ -324,16 +301,7 @@ export async function completePasswordReset(opts: {
     throw new Error("This reset link has expired. Request a new one.");
   }
   if (row.user.isDisabled) {
-    const hasActiveBiz = await userHasActiveCustomerBusiness(row.userId);
-    if (hasActiveBiz) {
-      await prisma.user.update({
-        where: { id: row.userId },
-        data: { isDisabled: false },
-      });
-      row.user.isDisabled = false;
-    } else {
-      throw new Error("This account is disabled");
-    }
+    throw new Error("This account is disabled");
   }
 
   const passwordHash = await bcrypt.hash(opts.password, 12);

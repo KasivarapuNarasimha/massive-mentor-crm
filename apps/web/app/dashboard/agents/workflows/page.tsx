@@ -20,6 +20,7 @@ import type {
 import { WorkflowToolbar } from "@/components/agents/canvas/WorkflowToolbar";
 import { WorkflowCanvas } from "@/components/agents/canvas/WorkflowCanvas";
 import { NodeInspectorDrawer } from "@/components/agents/canvas/NodeInspectorDrawer";
+import { SimpleAutomationBuilder, type AutomationMode } from "@/components/agents/SimpleAutomationBuilder";
 
 export default function MultiAgentWorkflowStudioPage() {
   const { token, isAuthenticated } = useAuth();
@@ -49,6 +50,7 @@ export default function MultiAgentWorkflowStudioPage() {
   // Launch Modal State
   const [launchModalOpen, setLaunchModalOpen] = useState(false);
   const [launchedRun, setLaunchedRun] = useState<LaunchWorkflowResponse | null>(null);
+  const [automationMode, setAutomationMode] = useState<AutomationMode>("templates");
 
   // Fetch initial workflows and budget
   const loadInitialData = useCallback(async () => {
@@ -97,9 +99,12 @@ export default function MultiAgentWorkflowStudioPage() {
           { nodes: currentNodes, edges: currentEdges },
           token
         );
-        if (res.data?.result) {
-          setValidationResult(res.data.result);
-          return res.data.result;
+        const validation =
+          res.data?.result ??
+          (res.data as { validation?: WorkflowValidationResult } | undefined)?.validation;
+        if (validation) {
+          setValidationResult(validation);
+          return validation;
         }
       } catch (err: unknown) {
         toast.error("Validation error: " + ((err instanceof Error ? err.message : undefined) || "Unknown error"));
@@ -241,12 +246,16 @@ export default function MultiAgentWorkflowStudioPage() {
     if (!token) return;
     try {
       setLaunching(true);
+      const selectedSaved = workflows.find((w) => w.id === currentWorkflowId);
       const definition: AgentWorkflowDefinition = {
         id: currentWorkflowId,
         name: workflowName,
         description: workflowDescription,
         nodes,
         edges,
+        ...(selectedSaved && "readOnly" in selectedSaved && (selectedSaved as { readOnly?: boolean }).readOnly
+          ? { readOnly: true }
+          : {}),
       };
 
       const idempotencyKey = `wf-launch-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -279,11 +288,100 @@ export default function MultiAgentWorkflowStudioPage() {
     return nodes.find((n) => n.id === selectedNodeId) || null;
   }, [nodes, selectedNodeId]);
 
+  const handleSimpleSave = async (payload: {
+    name: string;
+    description: string;
+    nodes: WorkflowNode[];
+    edges: WorkflowEdge[];
+  }) => {
+    if (!token) return;
+    try {
+      setSaving(true);
+      const id = `auto-${Date.now()}`;
+      const definition: AgentWorkflowDefinition = {
+        id,
+        name: payload.name,
+        description: payload.description,
+        nodes: payload.nodes,
+        edges: payload.edges,
+        isTemplate: false,
+      };
+      const res = await api.saveAgentWorkflow({ workflow: definition }, token);
+      if (res.data?.workflow) {
+        setWorkflows((prev) => [...prev, res.data!.workflow]);
+        setCurrentWorkflowId(res.data.workflow.id);
+        setWorkflowName(res.data.workflow.name);
+        setWorkflowDescription(res.data.workflow.description || "");
+        setNodes(res.data.workflow.nodes || payload.nodes);
+        setEdges(res.data.workflow.edges || payload.edges);
+        toast.success("Automation saved!");
+      }
+    } catch (err: unknown) {
+      toast.error((err instanceof Error ? err.message : undefined) || "Failed to save automation");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSimpleActivateAndRun = async (payload: {
+    name: string;
+    description: string;
+    nodes: WorkflowNode[];
+    edges: WorkflowEdge[];
+  }) => {
+    if (!token) return;
+    try {
+      setLaunching(true);
+      const id = `auto-${Date.now()}`;
+      const definition: AgentWorkflowDefinition = {
+        id,
+        name: payload.name,
+        description: payload.description,
+        nodes: payload.nodes,
+        edges: payload.edges,
+        isTemplate: false,
+      };
+      const saved = await api.saveAgentWorkflow({ workflow: definition }, token);
+      const wfId = saved.data?.workflow?.id || id;
+      if (saved.data?.workflow) {
+        setWorkflows((prev) => [...prev, saved.data!.workflow]);
+      }
+      const idempotencyKey = `auto-launch-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const res = await api.launchAgentWorkflow(
+        { workflowId: wfId, workflow: { ...definition, id: wfId }, idempotencyKey },
+        token
+      );
+      const rootRun = res.data?.run;
+      if (rootRun?.id) {
+        toast.success(`Automation activated & running! Run ID: ${rootRun.id.slice(0, 8)}...`);
+        router.push(`/dashboard/agents/runs/${rootRun.id}`);
+      }
+    } catch (err: unknown) {
+      toast.error((err instanceof Error ? err.message : undefined) || "Failed to activate automation");
+    } finally {
+      setLaunching(false);
+    }
+  };
+
+  const handleOpenInAdvanced = (payload: {
+    name: string;
+    description: string;
+    nodes: WorkflowNode[];
+    edges: WorkflowEdge[];
+  }) => {
+    setWorkflowName(payload.name);
+    setWorkflowDescription(payload.description);
+    setNodes(payload.nodes);
+    setEdges(payload.edges);
+    setSelectedNodeId(payload.nodes[0]?.id || null);
+    setAutomationMode("advanced");
+  };
+
   return (
     <PageShell wide>
-      <div className="flex flex-col h-[calc(100vh-140px)] min-h-[640px] -mx-4 sm:-mx-6 -my-6 bg-white dark:bg-slate-950 overflow-hidden">
+      <div className="flex flex-col min-h-[calc(100vh-140px)] -mx-4 sm:-mx-6 -my-6 bg-white dark:bg-slate-950">
         {/* Top Navigation Bar with Back Button */}
-        <div className="px-5 py-2.5 bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <div className="px-5 py-2.5 bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-3">
             <Link
               href="/dashboard/agents"
@@ -292,17 +390,19 @@ export default function MultiAgentWorkflowStudioPage() {
               <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" />
               </svg>
-              <span>Back to Command Center</span>
+              <span>Back to AI Assistant</span>
             </Link>
 
             <span className="text-slate-300 dark:text-slate-700">|</span>
 
             <div className="flex items-center gap-2">
               <span className="inline-flex items-center px-2 py-0.5 text-[10px] font-bold rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
-                Milestone D.4 Studio
+                AI Automations
               </span>
               <span className="text-xs text-slate-500 dark:text-slate-400">
-                Max Delegation Depth: 2 • Zero Circular Cycles Allowed
+                {automationMode === "advanced"
+                  ? "Advanced Visual Workflow Builder"
+                  : "Set up business automations in 4 simple steps"}
               </span>
             </div>
           </div>
@@ -312,7 +412,7 @@ export default function MultiAgentWorkflowStudioPage() {
               href="/dashboard/agents/approvals"
               className="text-xs font-semibold px-2.5 py-1 rounded-md text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 hover:bg-amber-100 transition"
             >
-              Approval Inbox
+              Approvals
             </Link>
             <Link
               href="/dashboard/agents/runs"
@@ -323,7 +423,82 @@ export default function MultiAgentWorkflowStudioPage() {
           </div>
         </div>
 
-        {/* Workflow Toolbar */}
+        {automationMode !== "advanced" ? (
+          <div className="p-5 sm:p-6 space-y-6 max-w-6xl w-full mx-auto">
+            <SimpleAutomationBuilder
+              mode={automationMode}
+              onModeChange={setAutomationMode}
+              onSaveAutomation={handleSimpleSave}
+              onActivateAndRun={handleSimpleActivateAndRun}
+              onOpenInAdvanced={handleOpenInAdvanced}
+              saving={saving}
+              launching={launching}
+            />
+
+            {/* Existing Saved Automations & Workflows */}
+            <div className="rounded-xl border border-border bg-card p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-bold text-foreground">Existing Automations</h3>
+                  <p className="text-xs text-muted-foreground">
+                    Your saved workflows and templates remain preserved and ready to run.
+                  </p>
+                </div>
+                <Link
+                  href="/dashboard/agents/history"
+                  className="text-xs font-semibold text-indigo-600 hover:underline"
+                >
+                  View Run History →
+                </Link>
+              </div>
+              {loading ? (
+                <p className="text-xs text-muted-foreground">Loading automations...</p>
+              ) : workflows.length === 0 ? (
+                <p className="text-xs text-muted-foreground">No saved automations yet.</p>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  {workflows.map((wf) => (
+                    <div
+                      key={wf.id}
+                      className="rounded-lg border border-border bg-background p-3 flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-foreground truncate">{wf.name}</div>
+                        <div className="text-[11px] text-muted-foreground truncate">
+                          {wf.description || `${wf.nodes?.length || 0} steps`}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleSelectWorkflow(wf.id);
+                          setAutomationMode("advanced");
+                        }}
+                        className="shrink-0 px-2.5 py-1.5 rounded-md border border-border text-[11px] font-semibold hover:bg-muted"
+                      >
+                        Open
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="px-5 py-2 bg-indigo-50/70 dark:bg-indigo-950/30 border-b border-indigo-200 dark:border-indigo-900 flex items-center justify-between text-xs">
+              <span className="font-medium text-indigo-900 dark:text-indigo-200">
+                Advanced Workflow Builder (Visual Canvas)
+              </span>
+              <button
+                type="button"
+                onClick={() => setAutomationMode("templates")}
+                className="px-2.5 py-1 rounded-md bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 font-semibold hover:bg-indigo-100"
+              >
+                ← Switch to Simple 4-Step Builder
+              </button>
+            </div>
+            {/* Workflow Toolbar */}
         <WorkflowToolbar
           workflowName={workflowName}
           workflowDescription={workflowDescription}
@@ -384,6 +559,8 @@ export default function MultiAgentWorkflowStudioPage() {
             />
           )}
         </div>
+          </>
+        )}
       </div>
 
       {/* Launch Confirmation Modal */}
